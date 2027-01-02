@@ -3441,6 +3441,107 @@ def receiver_image(*, before=False, weak=False, alias=False, duplicate=False,
     return data
 
 
+def receiver_flags_image(case):
+    """Two declared wrappers pass a shared record and one live flag."""
+    # 1=unsigned, 2=record, 3=record*, 4=public proto, 5=private proto.
+    records = [("u32", 1 << 24, 4, 32),
+               ("context", 4 << 24 | 1, 8, "count", 1, 0),
+               (0, 2 << 24, 2),
+               (0, 13 << 24 | 1, 1, "ctx", 3),
+               (0, 13 << 24 | 3, 1, "ctx", 3, "fixed", 1, "toggle", 3 if case == "mixed" else 1),
+               ("begin_read", 12 << 24 | 1, 4),
+               ("combine", 12 << 24, 5),
+               ("finish_read", 12 << 24 | 1, 4),
+               ("consume", 12 << 24 | 1, 5)]
+    if case == "third":
+        records.append(("another_read", 12 << 24 | 1, 4))
+    btf = 0x800
+    table = scalar_btf(records)
+    left, right, helper = 0x200, 0x280, 0x300
+    local = left + 7 * 4
+
+    def wrapper(a, flag, edit):
+        return [BTI, PUSH_LR, flag, edit, branch(a + 16, local) | 0x80000000,
+                POP_LR, RET]
+
+    # mov w1,wzr / mov w1,#1. Neither wrapper needs the last register.
+    first = wrapper(left, 0x2A1F03E1, NOP)
+    second = wrapper(right, 0x2A1F03E1 if case == "same" else 0x52800021,
+                     {"extra": 0x52800022, "extra64": 0xAA0003E2,
+                      "changed": 0xAA0303E0, "flag": 0x2A0303E1}.get(case, NOP))
+    # Read the record and use w1. Some controls read/forward w2 explicitly or implicitly.
+    body = [BTI, 0xB9400008, 0x0B010100, RET]
+    if case == "unused":
+        body[2] = 0x2A0803E0
+    if case == "wide":
+        body[2] = 0xD360FC20  # lsr x0, x1, #32: not a W flag
+    if case == "read":
+        body.insert(3, 0x0B020000)
+    if case == "read64":
+        body.insert(3, 0x8B020000)
+    if case == "branch":
+        body = [BTI, 0xB9400008, 0x0B010100, 0x34000040, 0x0B020000, RET]
+    if case in ("pass", "indirect"):
+        call = 0xD63F0120 if case == "indirect" else branch(local + 16, helper) | 0x80000000
+        body = [BTI, PUSH_LR, 0xB9400008, 0x0B010101, call, POP_LR, RET]
+    symbols = [(left, "Tbegin_read"), (local, "tcombine"),
+               (local + 4 * len(body), "tend_combine"),
+               (right, ("W" if case == "weak" else "T") + "finish_read"),
+               (right + 4 * len(second), "tend_finish"),
+               (helper, "Tconsume"), (helper + 12, "tend_consume"),
+               (btf, "D__start_rodata"), (btf, "R__start_BTF"),
+               (btf + len(table), "R__stop_BTF"), (btf + len(table), "D__end_rodata")]
+    if case == "third":
+        symbols += [(0x380, "Tanother_read"), (0x39C, "tend_another")]
+    data = make_image(0x1000, version="5.15.0", extra_symbols=symbols, modern_kallsyms=True)
+    data[btf:btf + len(table)] = table
+    for a, words in [(left, first), (local, body + [BTI, RET]), (right, second + [BTI, RET]),
+                     (helper, [BTI, 0x2A0203E0, RET, BTI, RET])]:
+        struct.pack_into(f"<{len(words)}I", data, a, *words)
+    if case == "third":
+        struct.pack_into("<9I", data, 0x380, *wrapper(0x380, 0x52800021, 0x52800022), BTI, RET)
+    if case == "patch":
+        record = 0x1000 + TABLE_OFFSET
+        struct.pack_into("<iiHBB", data, record, right + 12 - record,
+                         0x240 - record - 4, 17, 4, 4)
+        struct.pack_into("<I", data, 0x240, 0x52800022)
+    return data, local, left, right
+
+
+def check_receiver_flags(neverd, folder):
+    path, output = folder / "kernel", folder / "flags.c"
+
+    def emit(route, entry):
+        subprocess.run([neverd, *route, str(path), "--loader=binary", "--processor=aarch64",
+                        "--load-base=0x540000", "--no-debug", f"--func={0x540000 + entry:#x}",
+                        "-o", str(output)], check=True)
+        return output.read_text()
+
+    high = ["export", "--format=decompile"]
+    data, local, left, right = receiver_flags_image("specialized")
+    path.write_bytes(data)
+    for route in (high, ["decompile", "--llvm"], ["decompile", "--llvm", "--llvm-opt=O0"]):
+        text = emit(route, local)
+        # The machine input survives, but neither source flag name is proved.
+        assert re.search(r"\bcombine\(void\s*\*\s*ctx, uint32_t arg1\)\s*\{", text), text
+        assert "__builtin_trap" not in text and "toggle" not in text and "fixed" not in text, text
+        for entry, name, flag in ((left, "begin_read", 0), (right, "finish_read", 1)):
+            text = emit(route, entry)
+            assert re.search(rf"\b{name}\(void\s*\*\s*ctx\)\s*\{{", text), text
+            calls = [line for line in text.splitlines() if "combine(" in line and "ctx" in line]
+            assert len(calls) == 1 and calls[0].count(",") == 1, text
+            assert re.search(rf"\b{flag}\b", calls[0].split(",")[1]), text
+            assert "__builtin_trap" not in text, text
+
+    for case in ("extra", "extra64", "changed", "flag", "unused", "read", "read64",
+                 "branch", "weak", "mixed", "pass", "indirect", "same", "third", "patch", "wide"):
+        data, local, _, _ = receiver_flags_image(case)
+        path.write_bytes(data)
+        text = emit(high, local)
+        decl = re.search(r"\bcombine\(([^)]*)\)\s*\{", text)
+        assert decl and len(decl[1].split(",")) == 3 and "toggle" in decl[1], (case, text)
+
+
 def check_receiver_call(neverd, folder):
     path, output = folder / "kernel", folder / "receiver.c"
 
@@ -15141,6 +15242,7 @@ def main():
             check_btf_word_result(args.neverd, Path(directory))
             check_kcfi_definitions(args.neverd, Path(directory))
             check_receiver_call(args.neverd, Path(directory))
+            check_receiver_flags(args.neverd, Path(directory))
             check_embedded_scalar_calls(args.neverd, Path(directory))
             check_kernel_entry_prototypes(args.neverd, Path(directory))
             check_initcall_links(args.neverd, Path(directory))

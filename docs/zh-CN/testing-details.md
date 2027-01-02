@@ -1772,6 +1772,8 @@ MainActor 测试数据检查完整的固定元数据与静态表流程，拒绝�
 无参或接受一个整数。对照 HighC 和 LLVMC（含 O0）的两处调用：即便后者不使用
 X0 中的结果，前一次调用也必须执行。
 
+同组的 `check_receiver_flags` 用 HighC 和 LLVMC（含 O0）核对两个公开包装函数与同一局部函数。只有局部函数接收额外的标志，包装函数分别传入 0 和 1，不得虚构实参。改变标志宽度、补丁、公开声明和寄存器写入，再检查额外调用方、条件路径读取末尾参数或辅助函数隐式转发的情况。证据不足时应保留完整声明。
+
 同组的 `check_replacement_entries` 在扁平 Image 和 ELF 中对调两条 BL。
 核对条件边、替换块和共同的续行，并检查只有双参数调用才接收 X1。
 `HighControlFlowSemantics.GuardEffectPrecedesAnEarlierSkipTarget`
