@@ -3029,6 +3029,24 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "standalone"):
                 module_options(self.kernel, self.module, {}, kernel_id="core", **{key: dict})
 
+    def test_kvmalloc_flags_follow_one_policy(self):
+        heap = dict(size=4096, fill=165, vmalloc_size=12288)
+        opts = {"environment": dict(heap=heap, kernel_page_size=4096)}
+        result = module_options(self.kernel, self.module, opts, gki_from_image=True)
+        self.assertEqual(result["environment"]["gki"], "android15-6.6")
+        for full in (True, False):
+            heap["kvmalloc_requires_gfp_kernel"] = full
+            result = module_options(self.kernel, self.module, opts)
+            self.assertEqual(result["environment"]["heap"], heap)
+            with self.assertRaisesRegex(ValueError, "choose gki"):
+                module_options(self.kernel, self.module, opts, gki_from_image=True)
+        heap["kvmalloc_requires_gfp_kernel"] = 1
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            module_options(self.kernel, self.module, opts)
+        del heap["vmalloc_size"]
+        with self.assertRaisesRegex(ValueError, "vmalloc_size"):
+            module_options(self.kernel, self.module, opts)
+
     def test_virtual_heap_shares_the_budget_and_uses_the_guest_page_size(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, module = dict(self.kernel, arch=arch), dict(self.module, arch=arch)

@@ -192,7 +192,7 @@ struct KernelHeap {
   // CONFIG_SLAB_BUCKETS inserts an argument after size. Newer kvmalloc
   // also takes an alignment. Neither change renames the import.
   struct NodeABI {
-    std::optional<bool> SlabBuckets, KVMallocAlign;
+    std::optional<bool> SlabBuckets, KVMallocAlign, KVMallocRequiresGFPKernel;
   } Node;
   uint64_t Size = 0;
   uint64_t VmallocSize = 0;
@@ -240,7 +240,12 @@ struct KernelHeap {
   bool isVmallocAddress(uint64_t Address) const {
     return Address - vmallocBase() < VmallocSize;
   }
+  static bool nodeHelper(llvm::StringRef Name);
   static llvm::StringRef vmallocHelper(llvm::StringRef Name);
+  llvm::Expected<uint64_t> allocateVirtualBlock(ExecutionBackend &CPU,
+                                                uint64_t Count, bool Zero,
+                                                uint64_t Alignment,
+                                                uint64_t &Transferred);
   llvm::Expected<uint64_t> allocateVirtual(ExecutionBackend &CPU,
                                            llvm::StringRef Helper,
                                            const uint64_t (&Args)[3],

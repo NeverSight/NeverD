@@ -236,10 +236,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
            .Cases(
                {"devm_kmalloc", "devm_kfree", "devm_kmemdup", "devm_kstrdup"},
                true)
-           .Cases({"__kmalloc_node", "__kmalloc_node_noprof", "kvmalloc_node",
-                   "kvmalloc_node_noprof", "__kvmalloc_node_noprof", "kvfree",
-                   "kvfree_sensitive"},
-                  true)
+           .Cases({"kvfree", "kvfree_sensitive"}, true)
            .Cases({"__kmalloc", "__kmalloc_noprof", "kmem_cache_alloc_trace",
                    "kmalloc_trace", "__kmalloc_cache_noprof",
                    "kmem_cache_alloc", "kfree", "kfree_sensitive", "kmemdup",
@@ -310,9 +307,10 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                   true)
            .Default(false) &&
       !TimeHelper && !Delay && !DeviceLog && !Probe && Virtual.empty() &&
-      Name != "dev_driver_string" && !KernelDMI::handles(Name) &&
-      !KernelFirmware::isRequest(Name) && !KernelIOMappings::handles(Name) &&
-      !KernelTimers::handles(Name) && !KernelDeferredWork::handles(Name) &&
+      !KernelHeap::nodeHelper(Name) && Name != "dev_driver_string" &&
+      !KernelDMI::handles(Name) && !KernelFirmware::isRequest(Name) &&
+      !KernelIOMappings::handles(Name) && !KernelTimers::handles(Name) &&
+      !KernelDeferredWork::handles(Name) &&
       !KernelDrivers::supportsI386Helper(Name))
     return failure("unsupported i386 kernel helper: " + Name);
   auto Return = [&](llvm::Expected<uint64_t> Value) -> llvm::Error {
@@ -864,9 +862,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return Return(Heap.allocate(CPU, Args[0], Args[1], Transferred, {},
                                 KernelHeap::Allocator::Guest, *KernelPageSize));
   }
-  if (Name == "__kmalloc_node" || Name == "__kmalloc_node_noprof" ||
-      Name == "kvmalloc_node" || Name == "kvmalloc_node_noprof" ||
-      Name == "__kvmalloc_node_noprof")
+  if (KernelHeap::nodeHelper(Name))
     return Return(Heap.allocateNode(CPU, ABI, Name, Args, Transferred));
   if (Name == "__kmalloc" || Name == "__kmalloc_noprof")
     return Return(Heap.allocate(CPU, Args[0], Args[1], Transferred));

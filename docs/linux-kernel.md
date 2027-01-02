@@ -9197,8 +9197,28 @@ Use a boolean for each field. A true value inserts the bucket pointer or
 alignment after `size`, in that order. Use `false` for an absent argument.
 Only a null bucket, `NUMA_NO_NODE` (−1) and flags without `__GFP_THISNODE`
 are supported. An explicit alignment must be a power of two up to
-`max(size, 16)`. The private arena supplies the storage. It has no NUMA
-placement or vmalloc fallback.
+`max(size, 16)`. The private arena supplies the storage. There is no
+NUMA placement.
+
+For `kvmalloc_node` and its supported variants, reserve
+[virtual pages](#allocate-virtual-kernel-pages) with `heap.vmalloc_size`
+to enable fallback. The ordinary heap gets the first attempt. A failed
+request larger than one kernel page can use a contiguous virtual range
+with the requested alignment. The heap reports one result per request.
+`__kmalloc_node` never falls back.
+
+Choose a [GKI branch](android-gki-kernels.md) or set
+`heap.kvmalloc_requires_gfp_kernel` for a custom kernel. True requires
+[all `GFP_KERNEL` bits](https://github.com/torvalds/linux/blob/v5.15/mm/util.c#L530-L567).
+False requires [`__GFP_DIRECT_RECLAIM`](https://github.com/torvalds/linux/blob/v6.12/mm/util.c#L611-L642).
+If these rules disagree and no policy was selected, the call stops with
+a diagnostic. Both rules allow `GFP_KERNEL` and reject nonblocking
+fallback. For example, run `guest_kvmalloc` in `memory-O2.ko` with
+`arguments` set to `[4096, 0]`, `kernel_page_size` 4096 and
+`heap` set to `{"size":4096,"fill":165,"vmalloc_size":20480}`.
+The 4097-byte request uses `__GFP_ZERO | __GFP_DIRECT_RECLAIM`.
+On `android13-5.15` the fixture verifies zero fill, frees the allocation
+and returns 42. On `android14-5.15` it observes NULL and returns 17.
 
 With `memory-O2.ko` on i386, x86-64 or arm64, mode 6 supplies all five
 arguments, then calls [`kvfree_sensitive`](https://github.com/torvalds/linux/blob/v7.0/mm/slub.c#L6405)
@@ -9268,7 +9288,9 @@ for `heap_function` and `heap_caches`.
 
 - Supported direct imports are `__kmalloc`, `__kmalloc_noprof`,
   `kmemdup`, `kmemdup_noprof`, `kmemdup_nul`, `kfree`, `kfree_sensitive` and
-  the [virtual heap helpers](#allocate-virtual-kernel-pages).
+  the [virtual heap helpers](#allocate-virtual-kernel-pages). The
+  [node allocation helpers](#select-a-node-allocation-abi) can also be
+  selected with their exact argument layout.
 - Selecting `kmem_cache_alloc_trace`, `kmalloc_trace` or
   `__kmalloc_cache_noprof` also selects that module's `kmalloc_caches`
   reference. Supply the exact slots as described below. All selected

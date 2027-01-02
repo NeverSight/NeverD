@@ -124,6 +124,12 @@ llvm::Error KernelMemoryPages::write(ExecutionBackend &CPU, uint64_t Address,
   return writeMemoryInfo<8>(CPU, Address, Transferred, Info);
 }
 
+bool KernelHeap::nodeHelper(llvm::StringRef Name) {
+  return Name == "__kmalloc_node" || Name == "__kmalloc_node_noprof" ||
+         Name == "kvmalloc_node" || Name == "kvmalloc_node_noprof" ||
+         Name == "__kvmalloc_node_noprof";
+}
+
 llvm::StringRef KernelHeap::vmallocHelper(llvm::StringRef Name) {
   if (Name == "vfree" || Name == "is_vmalloc_addr")
     return Name;
@@ -156,16 +162,23 @@ llvm::Expected<uint64_t> KernelHeap::allocateVirtual(ExecutionBackend &CPU,
     ++Failed;
     return 0;
   }
+  return allocateVirtualBlock(CPU, Args[0] * Width, Zero, VmallocPage,
+                              Transferred);
+}
+
+llvm::Expected<uint64_t>
+KernelHeap::allocateVirtualBlock(ExecutionBackend &CPU, uint64_t Count,
+                                 bool Zero, uint64_t Alignment,
+                                 uint64_t &Transferred) {
   if (Live.size() >= kLinuxKernelMaxAllocations)
     return failure("kernel allocation tracking limit exhausted");
-  const uint64_t Count = Args[0] * Width;
   const uint64_t Block = llvm::alignTo(Count, VmallocPage);
   // First fit in address order. Slab blocks live below this disjoint range.
-  uint64_t Address = vmallocBase();
-  for (auto I = Live.lower_bound(Address); I != Live.end(); ++I) {
-    if (I->first - Address >= Block)
+  uint64_t Address = llvm::alignTo(vmallocBase(), Alignment);
+  for (auto I = Live.lower_bound(vmallocBase()); I != Live.end(); ++I) {
+    if (Address + Block <= I->first)
       break;
-    Address = I->first + I->second.Block;
+    Address = llvm::alignTo(I->first + I->second.Block, Alignment);
   }
   if (Address + Block > vmallocBase() + VmallocSize) {
     ++Failed;
@@ -196,8 +209,8 @@ KernelHeap::allocateNode(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Bucket && Args[1])
     return failure("non-null kernel allocation buckets are unmodeled");
   const auto Count = Args[0];
+  const uint64_t Alignment = Aligned ? Args[1 + Bucket] : 1;
   if (Aligned) {
-    const auto Alignment = Args[1 + Bucket];
     // The arena already satisfies any power-of-two alignment up to
     // the request size, with a minimum allocation unit of 16 bytes.
     if (!std::has_single_bit(Alignment) ||
@@ -223,6 +236,22 @@ KernelHeap::allocateNode(ExecutionBackend &CPU, const IntegerABI &ABI,
   const uint32_t Flags = Words[FlagsIndex];
   if (uint32_t(Words[FlagsIndex + 1]) != UINT32_MAX || (Flags & GFPThisNode))
     return failure("kernel heap requires NUMA_NO_NODE without __GFP_THISNODE");
+  // Only a failed multi-page kvmalloc can fall back. Count the guest
+  // request once, regardless of which arena supplies its storage.
+  constexpr uint32_t DirectReclaim = 0x400, GFPKernel = 0xcc0;
+  if ((KV || Name == "kvmalloc_node" || Name == "kvmalloc_node_noprof") &&
+      Count > VmallocPage && Count <= VmallocSize && (Flags & DirectReclaim) &&
+      !(Flags & (GFPZones | GFPNoFail)) &&
+      Free.lower_bound(Count) == Free.end()) {
+    const bool KernelFlags = (Flags & GFPKernel) == GFPKernel;
+    if (!KernelFlags && !Node.KVMallocRequiresGFPKernel)
+      return failure(
+          "kvmalloc fallback needs gki or heap.kvmalloc_requires_gfp_kernel");
+    if (KernelFlags || !*Node.KVMallocRequiresGFPKernel)
+      return allocateVirtualBlock(CPU, Count, Flags & GFPZero,
+                                  std::max<uint64_t>(VmallocPage, Alignment),
+                                  Transferred);
+  }
   return allocate(CPU, Count, Flags, Transferred, {}, Allocator::Guest,
                   Minimum);
 }

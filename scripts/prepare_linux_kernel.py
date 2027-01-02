@@ -780,7 +780,7 @@ def check_io_mappings(arch, env):
 
 
 def check_heap(heap, arch, page=None):
-    flags = {"slab_buckets", "kvmalloc_align_arg"}
+    flags = {"slab_buckets", "kvmalloc_align_arg", "kvmalloc_requires_gfp_kernel"}
     fields = flags | {"size", "fill", "vmalloc_size", "kmalloc_caches", "linked_imports"}
     if not isinstance(heap, dict) or heap.keys() - fields:
         raise ValueError("expected a heap configuration")
@@ -788,6 +788,8 @@ def check_heap(heap, arch, page=None):
     fill = guest_unsigned(heap.get("fill"))
     if size is None or not 4096 <= size <= 64 << 20 or size & (size - 1):
         raise ValueError("heap.size must be a power of two from 4096 to 64 MiB")
+    if "kvmalloc_requires_gfp_kernel" in heap and "vmalloc_size" not in heap:
+        raise ValueError("heap.kvmalloc_requires_gfp_kernel requires heap.vmalloc_size")
     if "vmalloc_size" in heap:
         virtual = guest_unsigned(heap["vmalloc_size"])
         page = 4096 if arch != "aarch64" else guest_unsigned(page)
@@ -4256,6 +4258,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("entry_abi requires an explicit non-init i386 target and a supported ABI")
     if "heap" in env:
         check_heap(env["heap"], arch, env.get("kernel_page_size", page))
+        if ("kvmalloc_requires_gfp_kernel" in env["heap"] and
+                (gki_from_image or "gki" in env)):
+            raise ValueError("choose gki or heap.kvmalloc_requires_gfp_kernel")
         if "linked_imports" in env["heap"] and kernel_id is None:
             raise ValueError("heap.linked_imports requires --kernel-id")
         if "kmalloc_caches" in env["heap"] and module is None:

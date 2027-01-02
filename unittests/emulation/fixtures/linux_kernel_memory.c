@@ -37,6 +37,50 @@ extern void *kv_align(Word, Word, unsigned,
 extern void *kv_both(Word, void *, Word, unsigned,
                      int) __asm__("__kvmalloc_node_noprof");
 
+extern void *vmalloc(Word);
+extern void vfree(const void *);
+extern _Bool is_vmalloc_addr(const void *);
+
+Word guest_kvmalloc(Word Page, Word Mode) {
+  const Word Count = Page + 1;
+  unsigned char *p;
+  if (Mode == 0)
+    p = kvmalloc_node(Count, 0x500, -1);
+  else if (Mode == 1)
+    p = kvmalloc_node_noprof(Count, 0xdc0, -1);
+  else if (Mode == 2)
+    p = kvmalloc_node(Count, 0x100, -1);
+  else if (Mode == 3)
+    p = __kmalloc_node(Count, 0xdc0, -1);
+  else if (Mode == 4) {
+    void *hold = kvmalloc_node(8, 0, -1);
+    if (!hold || is_vmalloc_addr(hold))
+      return 1;
+    p = kvmalloc_node(Page, 0xdc0, -1);
+    kvfree(hold);
+  } else if (Mode == 5) {
+    void *hold = vmalloc(2 * Page);
+    p = kv_both(2 * Page, 0, 2 * Page, 0xdc0, -1);
+    if (!hold || !p || (Word)p != (Word)hold + 3 * Page || (Word)p % (2 * Page))
+      return 2;
+    vfree(hold);
+  } else if (Mode == 6) {
+    p = kv_plain(Count, 0xcc0, -1);
+    if (!p || *p != 165 || p[Page] != 165 || !is_vmalloc_addr(p))
+      return 3;
+    kvfree_sensitive(p, Count);
+    return 42;
+  } else {
+    p = kvmalloc_node(6 * Page, 0xdc0, -1);
+  }
+  if (!p)
+    return 17;
+  if (!is_vmalloc_addr(p) || *p || p[Page])
+    return 4;
+  kvfree(p);
+  return 42;
+}
+
 Word guest_heap_nodes(Word mode) {
   void *p;
   if (mode == 0)

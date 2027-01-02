@@ -14,10 +14,10 @@ const GKIRules *gkiRules(AndroidGKIKernel Kernel) {
   switch (Kernel) {
 #define NEVERD_LINUX_GKI_KERNEL(                                               \
     Name, Label, Bool, ExtraTick, EmptyOF, ScanByte, WaitPriority, WakeCount,  \
-    SeparateExclusive, WaitState, NextArgs, ClampNth, StackNumber, Flags,      \
-    Import, NonLeader, NameFirst, ExactWrite, Query, SelfGroup, FutexMode,     \
-    ModeFirst, TimerIter, Epoll2, NullStat, ExtPolicy, RseqFields, MemFDExec,  \
-    RejectDirectoryCreate, StripNonotify, NoAppend, Fchmod2)                   \
+    SeparateExclusive, WaitState, NextArgs, ClampNth, StackNumber, KVKernel,   \
+    Flags, Import, NonLeader, NameFirst, ExactWrite, Query, SelfGroup,         \
+    FutexMode, ModeFirst, TimerIter, Epoll2, NullStat, ExtPolicy, RseqFields,  \
+    MemFDExec, RejectDirectoryCreate, StripNonotify, NoAppend, Fchmod2)        \
   case AndroidGKIKernel::Name: {                                               \
     static constexpr GKIRules Rules{                                           \
         Flags,                                                                 \
