@@ -507,6 +507,9 @@ ctest --test-dir build-mcp-tests --output-on-failure
 `NeverDMCP` checks the protocol, tools and result shapes against a recording
 backend, the reading view, and attachment to a stand-in workbench (credential
 privacy, handshake, idle events, load progress, fatal messages and timeouts).
+With a real engine it also checks on-demand discovery against the symbolic
+ELF entry fixture. CMake passes the absolute fixture path to the test target,
+so it works outside the checkout even when the compiler shortens `__FILE__`.
 `NeverDMCPProcess` (POSIX) launches the executable on the test's own binary with the
 real engine and reads it as a client does. `NeverDMCPSharedFile` checks
 22 independent streams, identical concurrent reads, file replacement,

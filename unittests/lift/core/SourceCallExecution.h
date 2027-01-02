@@ -62,9 +62,11 @@ compileProgram(llvm::SmallVectorImpl<llvm::StringRef> &Arguments,
   return Invoke(Arguments);
 }
 
+enum class SourceAction { Syntax, Assemble, Execute };
+
 inline void compileSource(const std::string &Source,
                           llvm::ArrayRef<llvm::StringRef> ExtraArguments,
-                          bool Execute, bool NeedsCallerFrame = false) {
+                          SourceAction Action, bool NeedsCallerFrame = false) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -107,8 +109,10 @@ inline void compileSource(const std::string &Source,
   if (llvm::is_contained(ExtraArguments,
                          llvm::StringRef("-fsanitize=undefined")))
     Arguments.push_back("-fno-sanitize=function");
-  if (!Execute)
+  if (Action == SourceAction::Syntax)
     Arguments.push_back("-fsyntax-only");
+  else if (Action == SourceAction::Assemble)
+    Arguments.push_back("-c");
   std::string Error;
   const int Compiled = compileProgram(Arguments, SourcePath, BinaryPath,
                                       Redirects, 30, Error, NeedsCallerFrame);
@@ -117,7 +121,7 @@ inline void compileSource(const std::string &Source,
     return Buffer ? (*Buffer)->getBuffer().str() : std::string{};
   };
   ASSERT_EQ(Compiled, 0) << Error << ReadErrors() << '\n' << Source;
-  if (!Execute)
+  if (Action != SourceAction::Execute)
     return;
   const int Ran = llvm::sys::ExecuteAndWait(
       BinaryPath, {BinaryPath}, std::nullopt, Redirects, 30, 0, &Error);
@@ -127,7 +131,8 @@ inline void compileSource(const std::string &Source,
 inline void compileAndRun(const std::string &Source,
                           llvm::ArrayRef<llvm::StringRef> ExtraArguments = {},
                           bool NeedsCallerFrame = false) {
-  compileSource(Source, ExtraArguments, true, NeedsCallerFrame);
+  compileSource(Source, ExtraArguments, SourceAction::Execute,
+                NeedsCallerFrame);
 }
 
 /// Builds and runs \p Source, C translated from Go, with the Go routines of
@@ -148,7 +153,14 @@ inline void compileAndRunGo(const std::string &Source,
 
 inline void checkSyntax(const std::string &Source,
                         llvm::ArrayRef<llvm::StringRef> ExtraArguments = {}) {
-  compileSource(Source, ExtraArguments, false);
+  compileSource(Source, ExtraArguments, SourceAction::Syntax);
+}
+
+// -fsyntax-only does not validate the operands of extended assembly. Build
+// the object without ever linking or executing the guest instructions.
+inline void checkAssembly(const std::string &Source,
+                          llvm::ArrayRef<llvm::StringRef> ExtraArguments) {
+  compileSource(Source, ExtraArguments, SourceAction::Assemble);
 }
 
 static inline void checkPosixSyntax(const std::string &Source) {

@@ -87,11 +87,11 @@ renderX86DescriptorStateCall(Arch TheArch, BinaryFormat Format,
                              const std::vector<std::string> &Args);
 
 bool isX86ScalarSystemNativeName(llvm::StringRef Name);
-std::optional<InlineAsmRender>
-renderX86ScalarSystemCall(Arch TheArch, BinaryFormat Format,
-                          const llvm::CallBase &Call,
-                          const std::string &ResultName, bool ResultLive,
-                          const std::vector<std::string> &Args);
+class X86ScalarSystemUses;
+std::optional<InlineAsmRender> renderX86ScalarSystemCall(
+    Arch TheArch, BinaryFormat Format, const llvm::CallBase &Call,
+    const std::string &ResultName, bool ResultLive,
+    const std::vector<std::string> &Args, X86ScalarSystemUses *Uses = nullptr);
 /// Recognize the complete owned CR/DR call, rejecting malformed candidates.
 bool isX86SystemRegisterNativeName(llvm::StringRef Name);
 std::optional<InlineAsmRender>

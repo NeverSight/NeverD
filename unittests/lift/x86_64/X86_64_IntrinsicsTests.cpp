@@ -45,14 +45,15 @@ void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
   while ((Search = Source.find("__asm__ volatile", Search)) !=
          std::string::npos) {
     const auto Asm = std::string_view(Source).substr(Search);
-    // Scalar MSR access keeps owned assembly only as the last
-    // NEVERD_X86_SCALAR_SYSTEM choice, after the builtin and the MSVC
-    // intrinsic, for a compiler with neither.
-    const size_t Line = Source.rfind('\n', Search) + 1;
+    // The scalar fallback is defined once, outside the function. A
+    // native builtin or Microsoft intrinsic still takes precedence.
     const bool ScalarSystemFallback =
         Asm.starts_with("__asm__ volatile(\"wrmsr\"") &&
-        Source.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr(", Line) <
-            Search;
+        Source.find("#define NEVERD_X86_GNU_WRITEMSR(") < Search &&
+        Source.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr(") !=
+            std::string::npos &&
+        Asm.substr(0, Asm.find('\n')).find(": \"memory\")") !=
+            std::string_view::npos;
     EXPECT_TRUE(
         Asm.starts_with("__asm__ volatile(\"syscall\"") ||
         ScalarSystemFallback ||
@@ -81,9 +82,9 @@ void expectIntrinsicStyle(const std::string &Source, bool LLVMPath = false) {
       EXPECT_NE(Body.find("__asm__ volatile"), std::string::npos) << Body;
       EXPECT_NE(Body.find(": \"memory\");"), std::string::npos) << Body;
     } else if (std::strcmp(Name, "test_wrmsr_intrinsic") == 0) {
-      EXPECT_NE(Body.find("NEVERD_X86_SCALAR_SYSTEM(__builtin_ia32_wrmsr("),
-                std::string::npos)
+      EXPECT_EQ(Body.find("NEVERD_X86_SCALAR_SYSTEM("), std::string::npos)
           << Body;
+      EXPECT_EQ(Body.find("__asm__ volatile"), std::string::npos) << Body;
       EXPECT_NE(Body.find("__writemsr("), std::string::npos) << Body;
     } else
       EXPECT_EQ(Body.find("__asm__ volatile"), std::string::npos) << Body;
