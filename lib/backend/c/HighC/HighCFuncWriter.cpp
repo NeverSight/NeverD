@@ -1350,8 +1350,8 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   // survives (for example, a third arm still reads an earlier definition).
   std::string ChoiceLocal;
   if (const auto *Join = finalJoinControl(Func.Body);
-      Join && (Join->Kind == StmtKind::IfElse ||
-               Join->Kind == StmtKind::While)) {
+      Join &&
+      (Join->Kind == StmtKind::IfElse || Join->Kind == StmtKind::While)) {
     const auto &Value = Func.Body.back().RetVal;
     if (Value && Value->Kind == ExprKind::Var &&
         (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
