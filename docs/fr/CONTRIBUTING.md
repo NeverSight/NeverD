@@ -1,6 +1,6 @@
 **Langues**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # Contribuer à NeverD
 
@@ -16,8 +16,8 @@ et la révision d’origine des éléments réutilisés, et vérifiez leur licen
 avant de soumettre votre contribution. Conservez les mentions tierces sous
 leurs licences d’origine.
 
-Avant toute modification, lisez le [guide d’architecture](architecture.md).
-Consultez le [guide des tests](testing.md) pour choisir une suite et la
+Avant toute modification, lisez le [guide d’architecture](architecture.md) et les [détails d’architecture](architecture-details.md). Lisez les [principes d’implémentation](../development-principles.md) avant de modifier le code.
+Consultez le [guide des tests](testing.md) pour choisir une suite, les [détails des tests](testing-details.md) pour les preuves de suite et la
 [feuille de route](roadmap.md) pour les travaux produit planifiés.
 
 <!-- i18n-section: prerequisites -->

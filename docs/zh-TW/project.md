@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -263,6 +263,7 @@ neverd <command> [options] <binary>
 | `decompile --func ADDR --stack-offset-names` | `.c` | 依[相對於函式入口處堆疊指標（SP）的位移量](../gui-stack-frame.md)為獨立區域變數命名，例如 SP − 12 處的變數名為 `local_C` |
 | `decompile --devirtualize` | `.c` + 選用 JSON | 實驗性的 x64 直譯器還原；需要 `--func`；詳見[約定與範例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供閱讀的快速虛擬碼；無法重新編譯 |
+| `decompile --inline-asm` | text / JSON | 在函式簽章內列出唯讀原生指令；x86 可用 `--asm-syntax=auto|intel|att`；`--language=c` 強制 C 包裝 |
 | `wasm` | `.c` / JSON | [WebAssembly 二進位模組](../wasm.md) |
 | `cil` | `.c` / JSON | [受控 .NET 組件](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [外部解碼設定與有界觀察](../bytecode-profiles.md) |
@@ -272,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 實驗性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二進位檔 | 重寫機器碼 |
+| `patch-bytes` | 二進位檔 | 預覽、套用、還原或匯出就地位元組修補 |
+| `ne` | 清單 / C | [16 位元 NE 模組](../ne.md) |
+| `unpack` | 二進位檔 | [加殼可執行檔的脫殼](unpack.md) |
 
 若某條指令無法提升，`decompile --func`（預設輸出 C）以及工作台的 C 和 LLVM 轉 C 頁面會保留部分檢視。檢視逐條指令顯示虛擬碼，並以行內組合語言和位址標示遭拒的位置。若無法確定指令長度，僅停止目前的路徑，不影響其他已知基本區塊。這份程式碼無法當作 C 重新編譯。`--check-all`、整個單元的輸出和原生提升仍會回報原先的拒絕原因。
 
@@ -286,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# 函式簽章內的唯讀原生指令
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # 直譯器還原
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -318,26 +325,49 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |------|------|
 | `info` / `dashboard` / `headers` | 中繼資料與概覽 |
 | `funcs` | 已探索的函式 |
+| `identify` | 列出 NeverD 能載入該檔案的方式，與載入對話框相同 |
 | `disasm` | 以 `--func` 依名稱或位址反組譯函式；加上 `--instruction` 與十六進位位址可檢視其還原出的 LowIR |
+| `objdump` / `objedit` | [物件檢查器](object-inspector.md) |
+| `isa` | [以 11 種介面語言解釋機器指令](../instruction-reference.md) |
+| `ir` | [以 11 種介面語言解釋 LowIR 與 MedIR 操作](../ir-reference.md) |
 | `sym-explore` | 有界的原生 LowIR 路徑探索（`--func`；輸出 JSON） |
+| `concolic` | 經重播驗證的 LowIR 條件分支種子 |
+| `simplify` | [簡化位元向量運算式](solver.md) |
+| `optimize-ir` | 以交易方式最佳化文字 LLVM IR |
 | `scan --gguf` | [檢查本機模型、比較張量，並驗證另行重建的 GGUF](model-scan.md) |
 | `scan` | [檢查物件生命週期、初始化、邊界與格式字串（JSON）](memory-safety-scan.md) |
 | `hex` | 在指定位址輸出十六進位傾印 |
 | `cfg` / `callgraph` | CFG / 呼叫圖（JSON；可選 DOT 或 SVG） |
+| `paths` | 經路標尋找函式之間的呼叫路徑 |
+| `calltree` | 依指定深度列出函式的呼叫端與被呼叫端 |
 | `xrefs` | 交叉參照 |
 | `switches` | 全程式分析得到的 switch 跳躍表 |
+| `types` | 區域型別、配置與原始碼呈現 |
+| `items` | 定義或列出資料項 |
+| `operands` | 依指定進位顯示運算元，或列出這些格式 |
+| `function-edits` | 建立、刪除或列出函式編輯 |
+| `analysis-sections` | [列出、加入或移除分析映像節區](analysis-sections.md) |
 | `strings` / `search` | 字串 / 位元組或文字搜尋 |
 | `imports` / `exports` / `symbols` / `relocs` | 各類資料表 |
 | `segments` / `sections` / `entrypoints` | 配置 |
 | `diff` | 比較兩個二進位檔（`-a` / `-b`） |
+| `lineage` | [在保留的二進位比對之間追蹤函式](../binary-diff-lineage.md) |
 | `bench` | 基準測試工具（以 JSON 輸出耗時資料） |
 | `sigmaker` / `sigmaker --verify` | 從靜態函式庫產生 `.pat` 檔 |
 | `emulate` | [客體行程模擬](process-emulation.md) |
+| `emulate-driver` | [Windows 驅動程式模擬](driver-emulation.md) |
+| `execution` | [用 JSON 列控制一次持久工作負載](runtime-modules.md) |
+| `cpu-capabilities` | [查詢 CPU 設定、能力與後端](cpu-execution.md) |
+| `x87-capabilities` | [回報限定範圍的 x87 語意能力](../x87-semantics.md) |
+| `translate-object` | [把有界的 x86-64 子集編譯為經稽核的 AArch64 物件](architecture-details.md) |
+| `debug` | [遠端除錯](../remote-debugging.md) |
 | `sigs` | 簽章模式（`--auto`） |
+| `modules` | 檢查或驗證顯式執行階段模組資源 |
 | `rename` / `annotate` / `bookmarks` | 工作階段標註 |
 | `export` | 匯出結果 |
 | `arch` | [使用 Python 處理器外掛查看反組譯、控制流程圖或虛擬碼（Tiny8 與 Zenella 範例）](architecture-plugins.md) |
 | `plugins` | 列出或執行外掛 |
+| `setup-git` / `merge-project` | 為 NeverD 專案設定 git 共用與三方合併 |
 
 多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇](signature-selection.md)）。`sigs --fetch` 將簽章庫下載到程式或 `.app` 旁的 `signature/`。只有以憑證簽署的 macOS 發行版才寫入使用者的 Application Support。在終端機中，`sigs --fetch` 會顯示下載大小並要求確認。傳入 `--yes` 即可直接下載；標準輸入不是終端機時，必須指定此選項。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。
 
@@ -372,7 +402,7 @@ neverd_session_destroy(s);
 
 ## 參與貢獻
 
-所有開發工作都合併至 **`dev`** 分支。[CONTRIBUTING.md](CONTRIBUTING.md) 說明環境建置、Release 與 Debug 建置的差異、程式碼風格、針對性測試，以及 pull request 的要求。[架構](architecture.md)與[測試](testing.md)指南會把常見變更對應到負責它們的程式碼與測試套件。
+所有開發工作都合併至 **`dev`** 分支。[CONTRIBUTING.md](CONTRIBUTING.md) 說明環境建置、Release 與 Debug 建置的差異、程式碼風格、針對性測試，以及 pull request 的要求。[架構](architecture.md)、[架構細節](architecture-details.md)、[實作原則](../development-principles.md)、[測試](testing.md)與[測試細節](testing-details.md)指南會把常見變更對應到負責它們的程式碼與測試套件。
 
 <!-- i18n-section: license -->
 

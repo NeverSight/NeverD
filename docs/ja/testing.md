@@ -1,6 +1,6 @@
 **言語**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← ドキュメント索引](README.md)
 
@@ -128,11 +128,15 @@ CTest は `DISCOVERY_MODE PRE_TEST` でケースを検出するため、先に�
 | ローダまたは入力リロケーション | `unittests/lift` の対応フォーマット fixture | そのフォーマットの全読み込みとデコンパイルテスト |
 | 書き換えコード生成 | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | パッチが使う LLVM 変換 | 対象を絞った変換バイナリ | `NeverDPatchFullTests` |
-| C API または CLI | `NeverDSessionCAPITests`、`unittests/semantic/common/CLIEndToEndTests.cpp` | 関連するパイプラインまたはフォーマットスイート |
+| C API または CLI | `NeverDSessionCAPITests`、`unittests/semantic/common/CLIEndToEndTests.cpp`、`tools/neverd/tests/unified_cli_test.py` | 関連するパイプラインまたはフォーマットスイート |
 | EVM または SBF | 所有する最小の `NeverDEVM*Tests` または `NeverDSBF*Tests` ターゲット | そのファミリのすべてのターゲット |
+| Cell SPU | `SPUDecoder`、`SPUImage`、`SPUInstruction`、`SPUInstructionShape`、`FastSPU` のケース | `NeverDELFIntegerTargetTests` と `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`、`NeverDMedStackAlignmentTests`、`FastM68K.*` | フラットイメージの対応を変えるときは `NeverDObjectInspectorTests` と `NeverDSessionCAPITests` |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` と `NeverDLiftTests` の `GameBoyAdvancePipeline` ケース | カートリッジ検査が変わるときは `NeverDObjectInspectorTests` |
 | Libc 認識 | `NeverDLibCTests` | セマンティックな呼び出しと ABI のケース |
 | メモリ安全性解析 | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | プロセス実行 | `NeverDTestProcessTests` | 対応する各ホストで、影響を受ける 1 ケース |
+| オフライン関数コーパス | `scripts.tests.test_make_function_samples`、`scripts.tests.test_prepare_function_corpus`、`scripts.tests.test_export_function_views`、`scripts.tests.test_check_function_corpus`、`scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | [関数コーパス](../function-corpus.md)のパイプライン |
 
 最も低い安定境界でテストする。リフターを固定するには LowIR 形状テストを使い、もっともらしい 2 つの形が異なる振る舞いをし得るときはラウンドトリップを使う。関数全体のゴールデンダンプより、小さなアサーションを優先する。
 

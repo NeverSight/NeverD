@@ -1,6 +1,6 @@
 **언어**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← 문서 색인](README.md)
 
@@ -128,11 +128,15 @@ CTest는 `DISCOVERY_MODE PRE_TEST`로 사례를 발견하므로 바이너리가 
 | 로더 또는 입력 재배치 | `unittests/lift`의 일치하는 형식 픽스처 | 해당 형식의 전체 로드와 디컴파일 테스트 |
 | 재작성 코드 생성 | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | 패치가 쓰는 LLVM 변환 | 집중 변환 바이너리 | `NeverDPatchFullTests` |
-| C API 또는 CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp` | 관련 파이프라인 또는 형식 스위트 |
+| C API 또는 CLI | `NeverDSessionCAPITests`, `unittests/semantic/common/CLIEndToEndTests.cpp`, `tools/neverd/tests/unified_cli_test.py` | 관련 파이프라인 또는 형식 스위트 |
 | EVM 또는 SBF | 가장 작은 소유 `NeverDEVM*Tests` 또는 `NeverDSBF*Tests` 대상 | 해당 계열의 모든 대상 |
+| Cell SPU | `SPUDecoder`, `SPUImage`, `SPUInstruction`, `SPUInstructionShape`, `FastSPU` 사례 | `NeverDELFIntegerTargetTests`와 `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`, `NeverDMedStackAlignmentTests`, `FastM68K.*` | 플랫 이미지 매핑을 바꿀 때는 `NeverDObjectInspectorTests`와 `NeverDSessionCAPITests` |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests`와 `NeverDLiftTests`의 `GameBoyAdvancePipeline` 사례 | 카트리지 검사가 바뀌면 `NeverDObjectInspectorTests` |
 | Libc 인식 | `NeverDLibCTests` | 의미론 호출과 ABI 사례 |
 | 메모리 안전 분석 | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | 프로세스 실행 | `NeverDTestProcessTests` | 지원하는 각 호스트에서 영향받은 사례 하나 |
+| 오프라인 함수 코퍼스 | `scripts.tests.test_make_function_samples`, `scripts.tests.test_prepare_function_corpus`, `scripts.tests.test_export_function_views`, `scripts.tests.test_check_function_corpus`, `scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | [함수 코퍼스](../function-corpus.md) 파이프라인 |
 
 가장 낮은 안정 경계에서 테스트하세요. 리프터 동작을 확정하려면 LowIR 형태 테스트를 쓰고, 그럴듯한 두 형태가 다르게 동작할 수 있으면 왕복을 쓰세요. 함수 전체의 골든 덤프보다 작은 assertion을 선호하세요.
 

@@ -8,6 +8,24 @@
 
 对象检查器在程序分析开始前读取本地制品的磁盘结构。CLI、版本 1 C API 和 Qt 工作台使用同一套查询、字段 ID、坐标、诊断和校验规则。 (`neverd_object_inspector_json_v1`)
 
+## Unreal Engine 版本证据
+
+在 **对象检查器 → 头** 中打开资源或 `Build.version`。对 Windows 模块选择 **版本信息**。CLI 和对象检查器 C API 提供同样的行。
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file` 标识[指纹数据库](../../signatures/engines/unreal/fingerprints.json)中的精确 SHA-256 文件匹配。UE1 和 UE2 对照标为 `out_of_scope`。匹配一个文件从不标识其目录中的其他文件。
+- `summary.unreal_serialization` 列出小端包版本前缀的候选系列。多个版本共用或源表有争议的值仍保持歧义。仅凭标签不能确立 UDK 身份。该读取器不验证资源的其余部分。
+- `summary.unreal_build` 记录清单声明，包括以对象键开头的紧凑 JSON。零变更列表显示为 null。PE 版本页上的 `summary.unreal_module` 把固定文件版本与单个版本资源中的发行分支比较。不一致即为冲突。仅有数字产品字符串不能标识 Unreal。
+
+- 当修饰名以 Unreal 符号表中编目的 MSVC 类/名前缀开头时，PE 导入行可带 `evidence.unreal_symbol`，导出可带 `evidence.unreal_symbols`。`import_prefix` 匹配只证明该模块通过导入表引用该符号。`export_prefix` 匹配只证明该模块发布该名称。二者都不定位已剥离二进制中的实现，不选择 ABI，也不生成机器码模式。
+
+配置 CMake 前先初始化固定的 `signatures` 子模块，以便把表嵌入检查器。缺失子模块初始化后需重新配置。没有这些表时，包和清单报告显示 `unreal_database: false`，并保留已存储字段而不推断系列。这些只读结果从不选择 ABI，也不应用函数名。
+
 ## 检查制品
 
 ```sh

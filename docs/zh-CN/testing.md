@@ -1,6 +1,6 @@
 **语言**: [English](../testing.md) | [简体中文](testing.md) | [繁體中文](../zh-TW/testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
+<!-- i18n-source: 44928f21b9887eb593524e8fa85ff7d0c77dfff0a9845ae57e96400b7000283a -->
 
 [← 文档索引](README.md)
 
@@ -128,11 +128,15 @@ CTest 以 `DISCOVERY_MODE PRE_TEST` 发现用例，因此二进制必须先存�
 | 加载器或输入重定位 | `unittests/lift` 中对应格式夹具 | 该格式的完整加载与反编译测试 |
 | 重写代码生成 | `RewriteCodegenRTTests` | `NeverDPatchFullTests` |
 | 补丁所用的 LLVM 变换 | 专项变换二进制 | `NeverDPatchFullTests` |
-| C API 或 CLI | `NeverDSessionCAPITests`、`unittests/semantic/common/CLIEndToEndTests.cpp` | 相关的流水线或格式套件 |
+| C API 或 CLI | `NeverDSessionCAPITests`、`unittests/semantic/common/CLIEndToEndTests.cpp`、`tools/neverd/tests/unified_cli_test.py` | 相关的流水线或格式套件 |
 | EVM 或 SBF | 所属族中最小的 `NeverDEVM*Tests` 或 `NeverDSBF*Tests` 目标 | 该族的全部目标 |
+| Cell SPU | `SPUDecoder`、`SPUImage`、`SPUInstruction`、`SPUInstructionShape` 与 `FastSPU` 用例 | `NeverDELFIntegerTargetTests` 与 `NeverDFastDecompileTests` |
+| Motorola 68000 | `NeverDELFIntegerTargetTests`、`NeverDMedStackAlignmentTests` 与 `FastM68K.*` | 更改裸映像映射时再运行 `NeverDObjectInspectorTests` 与 `NeverDSessionCAPITests` |
+| Game Boy Advance | `NeverDGameBoyAdvanceTests` 与 `NeverDLiftTests` 中的 `GameBoyAdvancePipeline` 用例 | 卡带检查变化时再运行 `NeverDObjectInspectorTests` |
 | Libc 识别 | `NeverDLibCTests` | 语义调用与 ABI 用例 |
 | 内存安全分析 | `NeverDSafetyTests` | `NeverDSafetyIntegrationTests` |
 | 进程执行 | `NeverDTestProcessTests` | 每个受支持宿主上的一个受影响用例 |
+| 离线函数语料 | `scripts.tests.test_make_function_samples`、`scripts.tests.test_prepare_function_corpus`、`scripts.tests.test_export_function_views`、`scripts.tests.test_check_function_corpus`、`scripts.tests.test_fetch_open_function_sources`, `scripts.tests.test_make_open_function_samples`, `scripts.tests.test_function_corpus_source`, `scripts.tests.test_function_corpus_integer` | [函数语料](../function-corpus.md)流水线 |
 
 在最低稳定边界上测试。用 LowIR 形状测试固定提升器行为，当两种看似合理的形状可能表现不同时再做往返测试。小型断言优于整个函数的 golden dump。
 

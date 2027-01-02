@@ -28,7 +28,7 @@ neverd objdump Example.dll --table=version --json
   package version prefix. A value shared by several releases or disputed
   by source tables remains ambiguous. A tag alone cannot establish UDK
   identity. This reader does not validate the rest of the asset.
-- `summary.unreal_build` records a manifest declaration. A zero changelist
+- `summary.unreal_build` records a manifest declaration, including compact JSON that begins with an object key. A zero changelist
   appears as null. `summary.unreal_module` on the PE version page compares
   the fixed file version with the release branch in a single version
   resource. A disagreement is a conflict. Numeric product strings alone

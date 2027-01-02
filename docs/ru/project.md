@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 081ec34b0139c3abcfc1cdef20e093923aa57c51806d6e91b30a58d98666d92d -->
+<!-- i18n-source: 9337f96721bd3a2a8e7bc9c44574ab553e0012955d84d4e6dbc3e2a824b66302 -->
 
 <div align="center">
 
@@ -263,6 +263,7 @@ neverd <command> [options] <binary>
 | `decompile --func ADDR --stack-offset-names` | `.c` | Именовать отдельные локальные переменные по [смещению относительно указателя стека (SP) на входе в функцию](../gui-stack-frame.md), например `local_C` для SP − 12 |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
+| `decompile --inline-asm` | text / JSON | Только для чтения список нативных инструкций внутри сигнатуры функции; на x86 — `--asm-syntax=auto|intel|att`; `--language=c` принудительно выбирает обёртку C |
 | `wasm` | `.c` / JSON | [Двоичные модули WebAssembly](../wasm.md) |
 | `cil` | `.c` / JSON | [Управляемые сборки .NET](../cil.md) |
 | `bytecode` / `bytecode-observe` | `.c` / JSON | [Внешние профили декодирования и наблюдения с ограничениями](../bytecode-profiles.md) |
@@ -272,6 +273,9 @@ neverd <command> [options] <binary>
 | `lua` | `.lua` / `.luau` / JSON | [Восстановление исходного кода Lua, LuaJIT и Luau](lua-recovery.md) |
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | Экспериментально: [Android](android.md), [iOS](ios.md) |
 | `patch` | бинарный файл | Перезапись машинного кода |
+| `patch-bytes` | бинарный файл | Просмотр, применение, откат или экспорт байтовых патчей на месте |
+| `ne` | список / C | [16-разрядные модули NE](../ne.md) |
+| `unpack` | бинарный файл | [Распаковка упакованных исполняемых файлов](unpack.md) |
 
 Если из-за одной инструкции не удаётся завершить лифтинг, `decompile --func` (по умолчанию C) и страницы C и LLVM в C в рабочей среде сохраняют частичное представление для просмотра. В нём показан псевдокод для отдельных инструкций, а места отказа отмечены ассемблерными вставками и адресами. Неизвестная длина инструкции останавливает только этот путь, не затрагивая другие известные блоки. Такой листинг нельзя перекомпилировать как C. `--check-all`, вывод всей единицы трансляции и нативный лифтинг по-прежнему сообщают об исходном отказе.
 
@@ -286,6 +290,9 @@ neverd decompile --func main --symbolic-simplify -o enhanced.c binary
 neverd decompile --func main --llvm --llvm-opt=O3 -o optimized.c binary
 neverd decompile --func main --llvm --llvm-opt=custom \
   --llvm-passes=instcombine,early-cse,simplifycfg,dce -o cleaned.c binary
+
+# Нативные инструкции только для чтения внутри сигнатуры функции
+neverd decompile --func main --inline-asm --asm-syntax=intel -o main.asm binary
 
 # Восстановление интерпретатора
 neverd decompile program --func vm_entry --devirtualize --vm-control=r10 \
@@ -318,26 +325,49 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |---------|------------|
 | `info` / `dashboard` / `headers` | Метаданные и обзор |
 | `funcs` | Найденные функции |
+| `identify` | Способы, которыми NeverD может загрузить файл, как в диалоге загрузки |
 | `disasm` | Дизассемблирует функцию по имени или адресу с `--func`; добавьте `--instruction` и шестнадцатеричный адрес, чтобы увидеть восстановленный LowIR |
+| `objdump` / `objedit` | [Инспектор объектов](object-inspector.md) |
+| `isa` | [Объяснять машинные инструкции на 11 языках интерфейса](../instruction-reference.md) |
+| `ir` | [Объяснять операции LowIR и MedIR на 11 языках интерфейса](../ir-reference.md) |
 | `sym-explore` | Ограниченное исследование путей нативного LowIR (`--func`; вывод JSON) |
+| `concolic` | Семена условных ветвей LowIR, проверенные повторным исполнением |
+| `simplify` | [Упростить битвекторное выражение](solver.md) |
+| `optimize-ir` | Транзакционно оптимизировать текстовый LLVM IR |
 | `scan --gguf` | [Проверка локальных моделей, сравнение тензоров и верификация отдельно пересобранного GGUF](model-scan.md) |
 | `scan` | [Проверка времени жизни объектов, инициализации, границ и форматных строк (JSON)](memory-safety-scan.md) |
 | `hex` | Шестнадцатеричный дамп по адресу |
 | `cfg` / `callgraph` | CFG / граф вызовов (JSON; по желанию DOT или SVG) |
+| `paths` | Пути вызовов между функциями через промежуточные точки |
+| `calltree` | Вызывающие и вызываемые функции до выбранной глубины |
 | `xrefs` | Перекрёстные ссылки |
 | `switches` | Таблицы переходов switch из анализа всей программы |
+| `types` | Локальные типы, раскладка и представление исходного кода |
+| `items` | Определить или перечислить элементы данных |
+| `operands` | Показать операнды в выбранной системе счисления или перечислить эти форматы |
+| `function-edits` | Создать, удалить или перечислить правки функций |
+| `analysis-sections` | [Перечислить, добавить или удалить секции образа анализа](analysis-sections.md) |
 | `strings` / `search` | Строки / поиск байтов или текста |
 | `imports` / `exports` / `symbols` / `relocs` | Таблицы |
 | `segments` / `sections` / `entrypoints` | Структура |
 | `diff` | Сравнение двух бинарных файлов (`-a` / `-b`) |
+| `lineage` | [Проследить функции по сохранённым сравнениям бинарных файлов](../binary-diff-lineage.md) |
 | `bench` | Стенд для бенчмарков (замеры в JSON) |
 | `sigmaker` / `sigmaker --verify` | Генератор `.pat` из статических библиотек |
 | `emulate` | [Эмуляция гостевых процессов](process-emulation.md) |
+| `emulate-driver` | [Эмуляция драйверов Windows](driver-emulation.md) |
+| `execution` | [Управлять одной постоянной нагрузкой строками JSON](runtime-modules.md) |
+| `cpu-capabilities` | [Запросить конфигурацию, возможности и бэкенды CPU](cpu-execution.md) |
+| `x87-capabilities` | [Сообщить ограниченные семантические возможности x87](../x87-semantics.md) |
+| `translate-object` | [Скомпилировать ограниченное подмножество x86-64 в проверенный объект AArch64](architecture-details.md) |
+| `debug` | [Удалённая отладка](../remote-debugging.md) |
 | `sigs` | Шаблоны сигнатур (`--auto`) |
+| `modules` | Проверить или утвердить явные ресурсы модулей времени выполнения |
 | `rename` / `annotate` / `bookmarks` | Аннотации сеанса |
 | `export` | Экспорт результатов |
 | `arch` | [Показать дизассемблированный код, граф потока управления или псевдокод с помощью плагина процессора на Python (примеры Tiny8 и Zenella)](architecture-plugins.md) |
 | `plugins` | Список или запуск плагинов |
+| `setup-git` / `merge-project` | Настроить общее использование git и трёхстороннее слияние проектов NeverD |
 
 Большинство команд анализа принимают `--json`. `sigs --auto` выбирает входящий в комплект набор сигнатур, подходящий по формату, архитектуре и разрядности (см. [выбор сигнатур](signature-selection.md)). `sigs --fetch` устанавливает библиотеку в `signature/` рядом с программой или пакетом `.app`. Только подписанные сертификатом пакеты macOS используют папку Application Support пользователя. В терминале `sigs --fetch` показывает объём загрузки и запрашивает подтверждение. Чтобы скачать без запроса, укажите `--yes`. Если стандартный ввод не связан с терминалом, этот параметр обязателен. Крупные разобранные библиотеки кэшируются в пользовательском каталоге кэша; `NEVERD_SIGNATURE_CACHE` задаёт другой каталог, а значение `off` отключает кэш.
 
@@ -372,7 +402,7 @@ neverd_session_destroy(s);
 
 ## Участие в разработке
 
-Вся разработка ведётся в ветке **`dev`**. В [CONTRIBUTING.md](CONTRIBUTING.md) описаны настройка окружения, сборки Release и Debug, стиль кода, точечные тесты и требования к pull request. Руководства по [архитектуре](architecture.md) и [тестированию](testing.md) сопоставляют типичные изменения с кодом и наборами тестов, которые за них отвечают.
+Вся разработка ведётся в ветке **`dev`**. В [CONTRIBUTING.md](CONTRIBUTING.md) описаны настройка окружения, сборки Release и Debug, стиль кода, точечные тесты и требования к pull request. Руководства по [архитектуре](architecture.md), [подробностям архитектуры](architecture-details.md), [принципам реализации](../development-principles.md), [тестированию](testing.md) и [подробностям тестирования](testing-details.md) сопоставляют типичные изменения с кодом и наборами тестов, которые за них отвечают.
 
 <!-- i18n-section: license -->
 

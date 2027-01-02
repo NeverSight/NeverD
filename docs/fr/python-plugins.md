@@ -26,6 +26,10 @@ cmake --build build
 
 Utilisez `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF` pour produire un `libneverd` uniquement natif, sans dépendance de liaison à CPython. Une compilation avec Python place le paquet correspondant et les exemples dans `build/bin/sdk/python/` ; ce répertoire s’installe aussi directement avec `python3 -m pip install build/bin/sdk/python`.
 
+L’hôte intégré trouve ce SDK relativement au moteur chargé. Une application macOS empaquetée conserve le SDK dans `Contents/Resources/sdk/python`. Son interpréteur intégré utilise la bibliothèque standard privée de `Contents/Frameworks/Python.framework`, en ignorant `PYTHONHOME`, `PYTHONPATH` et les crochets de démarrage de site.
+
+Pour les cibles de déploiement macOS 15 ou ultérieures, les compilations avec CMake 3.24 ou ultérieur et un éditeur de liens compatible peuvent différer les initialiseurs natifs de la bibliothèque CPython partagée jusqu’au premier appel vers Python. Cela exige un nom d’installation `@rpath` : un chemin absolu différé ouvrirait encore le Python de la machine de compilation après relocation. La bibliothèque reste une dépendance obligatoire des compilations avec Python.
+
 ## Écrire un plugin
 
 Un module déclare exactement une classe décorée :

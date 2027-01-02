@@ -26,6 +26,10 @@ cmake --build build
 
 若需要不链接 CPython 的纯原生 `libneverd`，请设置 `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF`。启用 Python 的构建会把匹配的包和示例放到 `build/bin/sdk/python/`；也可以直接运行 `python3 -m pip install build/bin/sdk/python` 安装该目录。
 
+嵌入宿主相对已加载引擎查找该 SDK。打包后的 macOS 应用把 SDK 放在 `Contents/Resources/sdk/python`。其嵌入解释器使用 `Contents/Frameworks/Python.framework` 中的私有标准库，并忽略 `PYTHONHOME`、`PYTHONPATH` 和 site 启动钩子。
+
+对于 macOS 15 或更高的部署目标，使用 CMake 3.24 或更高版本以及兼容链接器的构建，可以把共享 CPython 库的原生初始化推迟到第一次进入 Python 的调用。这需要 `@rpath` 安装名：延迟的绝对路径在搬迁后仍会打开构建机器上的 Python。该库仍是启用 Python 的构建所必需的依赖。
+
 ## 编写插件
 
 一个模块必须只声明一个带装饰器的类：

@@ -3066,3 +3066,5 @@ GUI; their shared task runtime survives closing and recreating that pane.
 
 See [GUI process plugins](gui-plugins.md), [NPH](plugin-host.md) and the
 [independent SDK examples](process-plugin-sdk.md) for authoring and verification.
+
+See [stack frame corrections](gui-stack-frame.md) and [arrays, alignment and enum operands](gui-data-presentation.md).

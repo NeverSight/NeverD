@@ -8,6 +8,24 @@
 
 오브젝트 검사기는 프로그램 분석 전에 로컬 산출물의 디스크 구조를 읽습니다. CLI, 버전 1 C API, Qt 워크벤치가 같은 쿼리, 필드 ID, 좌표, 진단 및 검증 규칙을 사용합니다. (`neverd_object_inspector_json_v1`)
 
+## Unreal Engine 버전 증거
+
+**오브젝트 검사기 → 헤더**에서 에셋 또는 `Build.version`을 엽니다. Windows 모듈에서는 **버전 정보**를 선택합니다. CLI와 오브젝트 검사기 C API에서도 같은 행을 볼 수 있습니다.
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file`은 [지문 데이터베이스](../../signatures/engines/unreal/fingerprints.json)의 정확한 SHA-256 파일 일치를 식별합니다. UE1과 UE2 대조는 `out_of_scope`로 표시됩니다. 파일 일치는 그 디렉터리의 다른 파일을 식별하지 않습니다.
+- `summary.unreal_serialization`은 리틀엔디안 패키지 버전 접두어의 후보 계열을 나열합니다. 여러 릴리스가 공유하거나 소스 표가 다투는 값은 모호한 상태로 남습니다. 태그만으로는 UDK 신원을 확립할 수 없습니다. 이 판독기는 에셋의 나머지를 검증하지 않습니다.
+- `summary.unreal_build`는 객체 키로 시작하는 압축 JSON을 포함해 매니페스트 선언을 기록합니다. 변경 목록이 0이면 null로 나타납니다. PE 버전 페이지의 `summary.unreal_module`은 고정 파일 버전과 단일 버전 리소스의 릴리스 분기를 비교합니다. 불일치는 충돌입니다. 숫자 제품 문자열만으로는 Unreal을 식별할 수 없습니다.
+
+- 장식 이름이 Unreal 심볼 표에 등록된 MSVC 클래스/이름 접두어로 시작하면 PE 가져오기 행은 `evidence.unreal_symbol`을, 내보내기 행은 `evidence.unreal_symbols`를 가질 수 있습니다. `import_prefix` 일치는 그 모듈이 가져오기 표를 통해 그 심볼을 참조한다는 것만 증명합니다. `export_prefix` 일치는 그 모듈이 그 이름을 공개한다는 것만 증명합니다. 어느 쪽도 스트립된 바이너리의 구현 위치, ABI, 기계어 패턴을 정하지 않습니다.
+
+검사기에 표를 넣으려면 CMake를 구성하기 전에 고정된 `signatures` 하위 모듈을 초기화합니다. 없던 하위 모듈을 초기화한 뒤에는 다시 구성합니다. 표가 없으면 패키지와 매니페스트 보고는 `unreal_database: false`를 보이고, 계열을 추론하지 않은 채 저장된 필드를 유지합니다. 이 읽기 전용 결과는 ABI를 고르지 않고 함수 이름도 적용하지 않습니다.
+
 ## 산출물 검사
 
 ```sh

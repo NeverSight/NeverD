@@ -1,6 +1,6 @@
 **اللغات**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](CONTRIBUTING.md)
 
-<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
+<!-- i18n-source: 9049fdb9b43a77379398ac4f393250290fe484b0c148f3f694ce0b7728baa3df -->
 
 # المساهمة في NeverD
 
@@ -14,8 +14,8 @@ NeverD مشروع لتحليل الملفات الثنائية يضع الدلا
 والمراجعة للمواد المعاد استخدامها، وتحقق من رخصتها قبل تقديمها.
 أبقِ إشعارات الأطراف الثالثة خاضعة لرخصها الأصلية.
 
-اقرأ [دليل العمارة](architecture.md) قبل التعديل. استخدم
-[دليل الاختبارات](testing.md) لاختيار المجموعة، وراجع
+اقرأ [دليل العمارة](architecture.md) و[تفاصيل العمارة](architecture-details.md) قبل التعديل. اقرأ [مبادئ التنفيذ](../development-principles.md) قبل تغيير الشفرة. استخدم
+[دليل الاختبارات](testing.md) لاختيار المجموعة و[تفاصيل الاختبارات](testing-details.md) لأدلة المجموعة، وراجع
 [خارطة الطريق](roadmap.md) للعمل المخطط على المنتج.
 
 <!-- i18n-section: prerequisites -->

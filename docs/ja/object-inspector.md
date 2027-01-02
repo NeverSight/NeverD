@@ -8,6 +8,24 @@
 
 オブジェクトインスペクターは、プログラム解析を始める前にローカル成果物のディスク構造を読み取ります。CLI、バージョン 1 の C API、Qt ワークベンチは、クエリ、フィールド ID、座標、診断、検証ルールを共有します。 (`neverd_object_inspector_json_v1`)
 
+## Unreal Engine の版の証拠
+
+**オブジェクトインスペクター → ヘッダー** でアセットまたは `Build.version` を開きます。Windows モジュールでは **バージョン情報** を選びます。同じ行は CLI とオブジェクトインスペクター C API でも得られます。
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file` は[指紋データベース](../../signatures/engines/unreal/fingerprints.json)内の正確な SHA-256 ファイル一致を示します。UE1 と UE2 の対照は `out_of_scope` と印されます。ファイルの一致はそのディレクトリの他ファイルを識別しません。
+- `summary.unreal_serialization` はリトルエンディアンのパッケージ版接頭辞について候補系列を列挙します。複数リリースで共有される値、またはソース表が争う値は曖昧なままです。タグだけでは UDK の同一性を確立できません。この読み取り器はアセットの残りを検証しません。
+- `summary.unreal_build` は、オブジェクトキーで始まるコンパクトな JSON を含むマニフェスト宣言を記録します。変更リストがゼロなら null になります。PE バージョンページの `summary.unreal_module` は、単一のバージョンリソースにある固定ファイル版とリリース枝を比較します。不一致は衝突です。数値の製品文字列だけでは Unreal を識別できません。
+
+- 装飾名が Unreal シンボル表に載った MSVC のクラス/名前接頭辞で始まるとき、PE のインポート行は `evidence.unreal_symbol` を、エクスポート行は `evidence.unreal_symbols` を持てます。`import_prefix` の一致は、そのモジュールがインポート表経由でそのシンボルを参照することだけを証明します。`export_prefix` の一致は、そのモジュールがその名前を公開することだけを証明します。どちらもストリップ済みバイナリ内の実装位置、ABI、機械語パターンは決めません。
+
+検査器へ表を埋め込むため、CMake を構成する前に固定した `signatures` サブモジュールを初期化します。欠けていたサブモジュールを初期化したあとは再構成します。表がない場合、パッケージとマニフェストの報告は `unreal_database: false` を示し、系列を推論せず格納済みフィールドを残します。これらの読み取り専用結果は ABI を選ばず、関数名も適用しません。
+
 ## 成果物を検査する
 
 ```sh

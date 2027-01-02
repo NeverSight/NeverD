@@ -10,8 +10,14 @@ neverd objdump --segments --json sample.gba
 neverd objdump --table=save_libraries sample.gba
 neverd sections sample.gba
 neverd funcs sample.gba
+neverd fast-decompile sample.gba
 neverd decompile --language=c sample.gba -o sample.c
 ```
+
+On Linux the light `neverd` entry runs `fast-decompile` of a recognized
+cartridge itself, including `--func=0xADDRESS` for a listed function. A
+failed header check or a reset branch outside the file leaves the input to
+the full command line, as do the multiboot options below.
 
 ## Image layout
 
