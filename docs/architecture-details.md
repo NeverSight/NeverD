@@ -6964,9 +6964,14 @@ r11, lr}` ... `pop {r3, r4, r11, pc}`), and its /Od code homes r0 and r1 where
 nothing reads them back. A register whose incoming value the function only
 stores in its own frame, where no load that reads anything takes a byte of it,
 is no parameter. A load read only by moves into a register no return hands
-back, with no call after it in a block that returns, reads nothing. r0 stays
-where a return may hand it back as it came, on a way that writes it nowhere
-and calls nothing, and every register stays while a frame address does
+back, with no call after it in a block that returns, reads nothing. On ARM
+ELF, an alignment pop may instead restore entry SP and branch to a shared
+continuation. A reload used solely to restore r3 is also dead there if
+the continuation replaces the whole register before a call, the restored
+value has no uses and the branch is the only outgoing edge. Neither a
+partial restore nor the absence of explicit arguments proves this.
+r0 stays where a return may hand it back as it came, on a path that writes
+it nowhere and calls nothing, and every register stays while a frame address does
 anything but address the function's own loads and stores, as a va_list's does.
 MSVC also reserves words for its locals with `push {r2, r3, ...}`: a register
 the entry block saves once is no parameter either where every byte a load
