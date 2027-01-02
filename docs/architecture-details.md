@@ -5481,6 +5481,13 @@ that, along loops, jumps and into the handlers of a `__try`; a function whose
 jumps are not all known shares none. A result that cannot share its name, or
 whose name something else in the function has, keeps its number.
 
+When a loop tests a word loaded at its head and its continuing arm increments
+the same location by one, HighC can name the tested snapshot `i`. This names
+the temporary, not the storage. A call in the body may have changed the word,
+so the increment still reads it again. The writer reserves the name before
+recording uses in the source map and leaves debug names and stated frame
+variables alone.
+
 Removing a dead destination can leave an ordinary call in an expression
 statement. HighC prints it through `callStatementText`, just like a call
 statement. Only a use of the result needs the conversion from the declared

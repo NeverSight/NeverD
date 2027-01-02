@@ -12,6 +12,7 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/SourceABI.h"
+#include "neverd/ir/SourceVariableIdentity.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/HighSourceMap.h"
@@ -617,6 +618,78 @@ HighStmt store(ExprPtr Address, ExprPtr Value) {
   S.StoreAddr = std::move(Address);
   S.StoreVal = std::move(Value);
   return S;
+}
+
+TEST(HighValueForward, NameTheCounterReadAtTheLoopTest) {
+  enum Case {
+    Count,
+    OtherSlot,
+    Two,
+    Shadow,
+    Pointer,
+    OtherVariable,
+    SignedView,
+    ObservedRead,
+    ObservedWrite,
+    OtherIncrement
+  };
+  for (auto Mode : {Count, OtherSlot, Two, Shadow, Pointer, OtherVariable,
+                    SignedView, ObservedRead, ObservedWrite, OtherIncrement}) {
+    SCOPED_TRACE(Mode);
+    auto Word = NdType::makeInt(8, false);
+    auto Read = [&]() { return HighExpr::makeLoad(frameSlot(16), Word); };
+    auto V = local(6, Word);
+    V->Var.SSAVer = 2;
+    auto Take = assign(V, Read());
+    auto Next = store(frameSlot(Mode == OtherSlot ? 24 : 16),
+                      op(NdOp::INT_ADD, Read(), constant(Mode == Two ? 2 : 1)));
+    if (Mode == ObservedRead)
+      Take.Val->SourceObservedLoad = true;
+    if (Mode == ObservedWrite)
+      Next.ObservedStore = true;
+    if (Mode == OtherIncrement)
+      Next.StoreVal->Operands.front() = HighExpr::makeLoad(frameSlot(24), Word);
+    HighStmt Stop, Again;
+    Stop.Kind = StmtKind::Break;
+    Again.Kind = StmtKind::Continue;
+    auto Cond =
+        op(Mode == SignedView ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL,
+           input(), Mode == OtherVariable ? local(5) : V, true);
+    auto Check = when(Cond, {assign(local(7, Word), V)});
+    Check.Kind = StmtKind::IfElse;
+    Check.ElseBody = {Next, Again};
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Cond = constant(1);
+    Loop.Body = {Take, Check, Stop};
+    auto F = function("countTo", {store(frameSlot(16), constant(0)), Loop,
+                                  result(local(7, Word))});
+    F.FrameSize = 32;
+    if (Mode == Shadow)
+      F.Params.front().Name = "i";
+    if (Mode == OtherVariable)
+      F.Body.insert(F.Body.begin(), assign(local(5), input()));
+    if (Mode == Pointer)
+      F.Body[1].Body[0].Val = HighExpr::makeLoad(input(), Word);
+    CSourceMap Map;
+    auto Source = emit({F}, Arch::X64, &Map);
+    bool Named = Mode == Count || Mode == SignedView;
+    EXPECT_EQ(!declarationOf(Source, "i").empty(), Named) << Source;
+    if (Named) {
+      auto At = Map.Variables.find({F.Entry, highSourceVariableId(V->Var)});
+      ASSERT_NE(At, Map.Variables.end());
+      EXPECT_EQ(At->second.Name, "i");
+      EXPECT_FALSE(At->second.Ambiguous);
+    }
+    if (Mode == Count)
+      compileAndRun(Source + R"(
+int main(void) {
+  for(unsigned n=0; n<40; ++n)
+    if(countTo(n)!=n) return 1;
+  return 0;
+}
+)");
+  }
 }
 
 TEST(HighValueForward, OutParameterPointersKeepTheirFieldsAcrossSlotUpdates) {
