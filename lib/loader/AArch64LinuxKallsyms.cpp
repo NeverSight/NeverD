@@ -973,6 +973,91 @@ std::optional<uint64_t> bootDataAddress(uint32_t Page, uint32_t Add,
          branch::A64AddImm12.extract(Add);
 }
 
+// Linux v4.9 arch/arm64/kernel/head.S loads two literal words before
+// walking Elf64_Rela. Some vendor 4.4 builds inline this at __primary_switch.
+// The offset is from KIMAGE_VADDR, not the first byte of the boot Image.
+bool readLegacyBootRelocations(KernelSymbols &Symbols,
+                               llvm::ArrayRef<uint8_t> Bytes, uint64_t PC,
+                               uint64_t Length) {
+  constexpr uint32_t Loop[] = {
+      0x8b17016b, 0x8b0b0129, 0x8b0a012a, // add slide, offset, size
+      0xeb0a013f, 0x54000102,             // cmp x9, x10; b.hs done
+      0xa8c1b12b, 0xf85f812d,             // next record and explicit addend
+      0x71100d9f, 0x54ffff61,             // cmp w12, #R_AARCH64_RELATIVE
+      0x8b1701ad, 0xf837696d, 0x17fffff8, // apply slide and repeat
+  };
+  const auto Size = aarch64LinuxImageSize(Bytes);
+  constexpr uint64_t Prefix = 5 * 4;
+  if (!Size || Size < Bytes.size() || Bytes.size() < 64 || PC % 4 ||
+      PC > Bytes.size() || Length > Bytes.size() - PC ||
+      Length < Prefix + sizeof(Loop))
+    return false;
+  const auto Word = [&](size_t At) {
+    return readLE<uint32_t>(&Bytes[PC + At]);
+  };
+  for (size_t I = 0; I < std::size(Loop); ++I)
+    if (Word(Prefix + I * 4) != Loop[I])
+      return false;
+
+  // LDR W9, =__rela_offset; LDR W10, =__rela_size. Accept only adjacent
+  // literals beyond the loop, even when another label precedes the pool.
+  constexpr auto Mask = ~branch::A64LoadLiteralOffset.mask();
+  if ((Word(0) & Mask) != 0x18000009 || (Word(4) & Mask) != 0x1800000a)
+    return false;
+  const auto Start = aarch64::decodeLiteralLoad(Word(0), PC);
+  const auto Count = aarch64::decodeLiteralLoad(Word(4), PC + 4);
+  if (!Start || !Count || Start->Address < PC + Prefix + sizeof(Loop) ||
+      Start->Address > Bytes.size() - 8 || Count->Address != Start->Address + 4)
+    return false;
+
+  // MOVN X11, #hi, LSL #32; MOVK for the two lower halfwords.
+  constexpr uint32_t Imm = 0xffff << 5;
+  if ((Word(8) & ~Imm) != 0x92c0000b || (Word(12) & ~Imm) != 0xf2a0000b ||
+      (Word(16) & ~Imm) != 0xf280000b)
+    return false;
+  const va_t Origin =
+      0xffff000000000000ULL | (uint64_t((~Word(8) & Imm) >> 5) << 32) |
+      (uint64_t((Word(12) & Imm) >> 5) << 16) | ((Word(16) & Imm) >> 5);
+  const uint64_t Text = readLE<uint64_t>(&Bytes[8]);
+  const uint64_t Offset = readLE<uint32_t>(&Bytes[Start->Address]);
+  const uint64_t Span = readLE<uint32_t>(&Bytes[Count->Address]);
+  if (Offset < Text || Text > InvalidVA - Origin ||
+      Size > InvalidVA - (Origin + Text))
+    return false;
+  const auto Begin = Offset - Text;
+  if (Begin < Start->Address + 8 || Begin % 8 || !Span || Span % 24 ||
+      Begin > Bytes.size() || Span > Bytes.size() - Begin ||
+      Begin + Span > InvalidVA - Symbols.ImageBase)
+    return false;
+
+  const va_t Link = Origin + Text;
+  if (Symbols.LinkText) {
+    if (Link != Symbols.LinkText)
+      return false;
+  } else {
+    // With an on-disk zero kallsyms_relative_base, require the relocation
+    // for that exact field to corroborate the materialized link address.
+    if (!Symbols.RelativeBaseField || Symbols.RelativeBase ||
+        *Symbols.RelativeBaseField > Bytes.size() - 8)
+      return false;
+    bool Found = false;
+    for (auto At = Begin; At < Begin + Span; At += 24) {
+      if (readLE<uint64_t>(&Bytes[At]) != Link + *Symbols.RelativeBaseField)
+        continue;
+      if (Found ||
+          readLE<uint64_t>(&Bytes[At + 8]) != llvm::ELF::R_AARCH64_RELATIVE ||
+          readLE<uint64_t>(&Bytes[At + 16]) != Link)
+        return false;
+      Found = true;
+    }
+    if (!Found)
+      return false;
+  }
+  Symbols.RelaStart = Symbols.ImageBase + Begin;
+  Symbols.RelaEnd = *Symbols.RelaStart + Span;
+  return true;
+}
+
 namespace {
 
 using namespace linux_kallsyms;
@@ -1462,6 +1547,7 @@ std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
       "kernel_neon_",
       "kfree",
       "kill_fasync",
+      "kimage_vaddr",
       "kimage_voffset",
       "kretprobe_trampoline",
       "kthread_exit",
@@ -1697,9 +1783,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::vector<NamedRoutine> Routines;
   std::vector<std::pair<size_t, std::string>> ColdParts;
   std::optional<size_t> KVMHostTable, RelaStart, RelaEnd, RelrStart, RelrEnd;
-  std::optional<size_t> RelocateKernel;
+  std::optional<size_t> RelocateKernel, PrimarySwitch;
   bool RelrPI = false, RelrEndPI = false;
   std::optional<size_t> HoldingPenRelease;
+  std::optional<size_t> KImageSlot, InitialStack;
   bool AmbiguousRela = false;
   auto recordRela = [&](std::optional<size_t> &Slot, size_t Index) {
     if (Slot)
@@ -1769,6 +1856,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           Symbol == "__pi___eh_frame_end")) ||
         ((Type == 'T' || Type == 't') && isVectorTable(Symbol)))
       LinkerAddresses.emplace_back(I, Symbol.str());
+    if (Type == 'T' && Symbol == "kimage_vaddr")
+      KImageSlot = KImageSlot ? Count : I;
+    if ((Type == 'D' || Type == 'd') && Symbol == "init_thread_union")
+      InitialStack = InitialStack ? Count : I;
     if (Type == 'B' && Symbol == "__bss_stop")
       BSSStop = I;
     if (Type == 'B' && Symbol == "__bss_start")
@@ -1780,6 +1871,9 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     if (FlatEntry || ((Symbol.starts_with("__init") || Symbol == "_sdata") &&
                       llvm::StringRef("TDRB").contains(Type)))
       Image.record(Symbol, Type, I);
+    else if (Type == 'D' && Symbol == "init_thread_union" &&
+             Format.Alignment == Wide.Alignment)
+      Image.set(Image.Stack, I);
     else if (Type == 'T' && Symbol == "_sinittext")
       Image.set(Image.Init, I);
     else if (Type == 'T' && Symbol == "_einittext")
@@ -1805,6 +1899,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         EnableMMU = I;
       else if (Symbol == "__relocate_kernel")
         recordRela(RelocateKernel, I);
+      else if (Symbol == "__primary_switch")
+        PrimarySwitch = PrimarySwitch ? Count : I;
       else if (Type == 'T' && Symbol == "alt_cb_patch_nops")
         NopCallback = I;
       else if (Type == 'T' && Symbol == "kvm_patch_physvirt_offset")
@@ -2050,6 +2146,15 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   for (auto &[Index, Name] : LinkerAddresses)
     if (const auto Address = virtualAddress(Index))
       Symbols.LinkerAddresses.emplace_back(*Address, std::move(Name));
+  // In older EFI Images the initial thread union leads RW_DATA_SECTION.
+  // Retain a unique boundary for execution when PE combines code and data.
+  // https://github.com/torvalds/linux/blob/v3.18/include/asm-generic/vmlinux.lds.h
+  if (!FlatEntry && !Image.Ambiguous && Image.Stack && Image.Init &&
+      Image.EndInit && Image.BootEntry &&
+      Symbols.Addresses == Encoding::Absolute &&
+      llvm::toStringRef(Bytes).starts_with("MZ"))
+    if (auto Stack = address(*Image.Stack))
+      Symbols.LinkerAddresses.emplace_back(*Stack, "init_thread_union");
   Symbols.EData = virtualAddress(EData);
   Symbols.BSSStart = virtualAddress(BSSStart);
   Symbols.BSSStop = virtualAddress(BSSStop);
@@ -2171,6 +2276,24 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         Symbols.RelaStart = ImageBase + *Begin;
         Symbols.RelaEnd = ImageBase + *End;
       }
+    }
+  }
+  if (!AmbiguousRela && !RelaStart && !RelaEnd && !Symbols.RelaStart &&
+      !Symbols.TextOnly &&
+      (RelocateKernel || (PrimarySwitch && *PrimarySwitch < Count))) {
+    const auto [At, Length] =
+        bounds(RelocateKernel ? *RelocateKernel : *PrimarySwitch);
+    if (At >= ImageBase && At != InvalidVA &&
+        readLegacyBootRelocations(Symbols, Bytes, At - ImageBase, Length) &&
+        KImageSlot && *KImageSlot < Count) {
+      // kimage_vaddr can coincide with __hyp_text_end. The public linker
+      // map retains one label per address, so keep this evidence separately.
+      auto Slot = address(*KImageSlot);
+      if (Slot && *Slot % 8 == 0 && Bytes.size() - (*Slot - ImageBase) >= 8)
+        Symbols.LegacyBoot =
+            AArch64LinuxLegacyBoot{*Slot, InitialStack && *InitialStack < Count
+                                              ? address(*InitialStack)
+                                              : std::nullopt};
     }
   }
   for (size_t I = 0; I != SyscallTables.size(); ++I)
@@ -2349,7 +2472,7 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
 }
 
 KernelTextNames::KernelTextNames(const KernelSymbols &Symbols)
-    : Extended(Symbols.ExtendedNameLengths) {
+    : LegacyBoot(Symbols.LegacyBoot), Extended(Symbols.ExtendedNameLengths) {
   static_assert(KernelNameLength < UINT16_MAX);
   for (size_t I = 0; I < Dictionary.size(); ++I) {
     // A longer token cannot belong to a valid name. Retain the first
@@ -2592,6 +2715,15 @@ bool KernelTextNames::soleLocal(size_t Index, llvm::StringRef Expected) const {
   return visitNames(Index, [&](llvm::StringRef Name, bool Sole) {
     return Sole && Name.consume_front("t") && Name == Expected;
   });
+}
+
+bool KernelTextNames::repeatedLocal(size_t Index,
+                                    llvm::StringRef Expected) const {
+  unsigned Count = 0;
+  const bool Other = visitNames(Index, [&](llvm::StringRef Name, bool) {
+    return ++Count > 2 || !Name.consume_front("t") || Name != Expected;
+  });
+  return !Other && Count == 2;
 }
 
 bool KernelTextNames::labelledSlot(size_t Index, llvm::StringRef Slot) const {

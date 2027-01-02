@@ -147,11 +147,21 @@ write to EOF. Writes require a `write_limit`. A negative offset returns
 `EINVAL` before descriptor lookup. Pipes return `ESPIPE`.
 
 For [`preadv2` and `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156),
-use zero flags. Offset `-1` selects ordinary `readv` or `writev` and
-advances the shared cursor on a regular file. On both LP64 targets the
-fourth syscall argument holds the full offset. The fifth is ignored and
-the sixth supplies the low 32 flag bits. Nonzero flags stop as
-`unsupported_service`. [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
+offset `-1` selects the shared cursor. On both LP64 targets the fourth
+syscall argument holds the full offset. The fifth is ignored and the sixth
+supplies the low 32 flag bits. Zero flags keep ordinary vector semantics.
+
+On regular files, [`RWF_APPEND` and `RWF_NOAPPEND`](https://github.com/torvalds/linux/blob/v6.12/include/linux/fs.h)
+override `O_APPEND` for one write. `RWF_APPEND` (`0x10`) writes at EOF.
+`RWF_NOAPPEND` (`0x20`) uses the requested position even for an append
+descriptor. Only offset `-1` updates the cursor shared through `dup`.
+Reads accept the same flags without changing the read position they select.
+For nonempty transfers `RWF_NOAPPEND` needs a selected GKI profile.
+Branches through 6.6 return `EOPNOTSUPP`. Versions 6.12 and 6.18 support
+it and reject both flags together with `EINVAL`. Other flag bits stop as
+`unsupported_service`.
+
+[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT)
 provides `pread`, `pwrite`, `preadv` and `pwritev` with or without the
 `64` suffix. Use a direct trap or `syscall` for the v2 variants.
 
@@ -206,10 +216,10 @@ vDSO. Startup conventions follow the
 [Linux ELF loader](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
 Implemented calls include `write`, `writev`, `readv`, `pread64`, `pwrite64`,
-`preadv`, `pwritev`, zero-flag `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
+`preadv`, `pwritev`, `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
 `getuid`, `geteuid`, `getgid`, `getegid`, `getresuid`, `getresgid`, `getgroups`,
 `getpgid`, `getsid`, x64 `getpgrp`,
-`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
+`mmap`, `mremap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
 `set_tid_address`, `set_robust_list`, `get_robust_list`, `getrlimit`, `prlimit64`, `getrandom` and
 bounded `rt_sigaction`, with
 separate [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
@@ -768,6 +778,25 @@ and the memory budget; shrinking preserves bytes in its remaining partial page.
 Rules and error precedence for the supported subset follow the Linux
 [mapping](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c) and
 [protection](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c) services.
+
+The [Linux `mremap` service](https://github.com/torvalds/linux/blob/v6.12/mm/mremap.c)
+resizes a range of owned private anonymous pages. Lengths round to the guest
+page size. Growth in place preserves the bytes and zeroes the added pages.
+If the next pages are occupied, growth needs `MREMAP_MAYMOVE` or fails with
+`ENOMEM`. `MREMAP_FIXED` requires `MREMAP_MAYMOVE` and a disjoint, page-aligned
+destination. It can replace private anonymous pages. `MREMAP_DONTUNMAP`
+also requires `MREMAP_MAYMOVE` and equal lengths. The original address
+then reads as fresh zeroed memory, subject to the same permissions.
+
+A move retains the physical pages, protection, anonymous name and KSM
+eligibility. The model reserves growth or replacement zero pages before
+retiring mappings. It can return `ENOMEM` if that reservation would exceed
+the process budget. It does not duplicate shared mappings, move the
+program break, replace device or image pages, or combine differently
+named or advised regions. These requests stop as unsupported. The
+[API 28 Bionic wrapper](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/mremap.cpp)
+checks the allocation size before calling the shared service and reads
+the optional destination only for `MREMAP_FIXED`.
 
 `MAP_FIXED` refuses a range past the user limit with `ENOMEM`, then an
 unaligned address with `EINVAL` and one below `0x10000` with `EPERM`, and

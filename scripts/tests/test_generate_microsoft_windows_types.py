@@ -106,6 +106,7 @@ class MicrosoftWindowsTypes(unittest.TestCase):
                 '  add_library(${target} OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/HeaderLibrary.cpp")\n'
                 "endfunction()\n"
                 "function(neverd_embed_bytes input output description)\n"
+                '  file(WRITE "${output}" "")\n'
                 "endfunction()\n"
                 f'add_subdirectory("{types.as_posix()}" types)\n')
             build = root / "build"

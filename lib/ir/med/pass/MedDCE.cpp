@@ -187,7 +187,7 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
 
 // Whether the operation does more than compute its outputs.
 bool isEssential(const MedOp &Op) {
-  if (gbaSqrtMedShapeIsValid(Op))
+  if (gbaPureResultMedShapeIsValid(Op))
     return false;
   if (mipsScalarMedShapeIsValid(Op)) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
@@ -232,7 +232,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     for (auto &Op : Blk.Ops) {
       if (TargetArch == Arch::ARM && !Func.SkippedSSA &&
           Op.Output.Kind == MedVar::Reg && Op.Output.Id >= 0 &&
-          gbaSqrtMedShapeIsValid(Op) &&
+          gbaPureResultMedShapeIsValid(Op) &&
           Op.Inputs[0].ConstVal == unsigned(Intrinsic::ArmGBAUnspecified))
         Scratch.insert({Op.Output.Id, Op.Output.SSAVer});
       if (DefinesSP(Op.Output))
@@ -355,7 +355,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           continue;
         if (Prev.Output.RegOff == TRI.IntReturnReg) {
           if (!FoundInt) {
-            MarkLive(Prev.Output);
+            SeedReturn(Prev.Output);
             FoundInt = true;
           }
           if (!WidestInt || Prev.Output.Size > WidestInt->Size)
@@ -383,7 +383,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         }
       }
       if (WidestInt)
-        MarkLive(*WidestInt);
+        SeedReturn(*WidestInt);
       if (WidestHi)
         SeedReturn(*WidestHi);
       if (WidestFP)

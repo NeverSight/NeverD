@@ -231,6 +231,10 @@ class ProvenanceScanTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("private-path", findings[0])
 
+    def test_expanded_home_paths_are_not_private_literals(self) -> None:
+        self.assertEqual(self.scan("a.sh", 'dscl . -read "/Users/$login_user"\n'), [])
+        self.assertEqual(self.scan("a.bat", "echo C:\\Users\\%USERNAME%\n"), [])
+
     def test_catches_a_directory_kept_out_of_the_repository(self) -> None:
         rule = self.term_rule("private-path", "private_workspace")
         findings = self.scan("a.md", "read private_workspace/design.md\n", (rule,))
@@ -680,9 +684,6 @@ class ReviewedCreditsAndFixturesTests(unittest.TestCase):
         ("tools/neverd-gui/tests/AppearanceTests.cpp", "7bc918904671406616b515158998b85f21ae64c9",
          "private-path", "studio",
          '        QStringLiteral("/Users/studio/Canvas/Gallery & Notes.pdb");'),
-        ("install.sh", "dab710d1e329e40ed839661f7c28334555047f57",
-         "private-path", "login_user",
-         '      login_shell=$(dscl . -read "/Users/$login_user" UserShell 2>/dev/null |'),
     )
 
     def test_current_lines_and_their_introducing_commits(self) -> None:

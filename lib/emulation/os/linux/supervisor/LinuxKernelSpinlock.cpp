@@ -110,10 +110,19 @@ KernelGateCode arm64Gate(uint8_t *Gate, const uint32_t (&Code)[N],
 }
 } // namespace
 
-std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
-                                           uint8_t *Gate) {
+std::optional<KernelGateCode> emitIRQGate(Arch ISA, llvm::StringRef Name,
+                                          uint8_t *Gate) {
   // Encodings are guest text. Every instruction, including RET, goes
   // through ordinary admission, memory checks and instruction accounting.
+  // Both device free helpers have two arguments. Capture the current mask
+  // in the third (caller-saved) argument without changing it or the flags.
+  if (isDevicePacketFreeAny(Name)) {
+    if (ISA == Arch::X86)
+      return x86Gate(Gate, {0x9c, 0x59, 0xc3}, 2); // pushfd; pop ecx; ret
+    if (ISA == Arch::X64)
+      return x86Gate(Gate, {0x9c, 0x5a, 0xc3}, 2);       // pushfq; pop rdx; ret
+    return arm64Gate(Gate, {0xd53b4222, 0xd65f03c0}, 4); // mrs x2, DAIF; ret
+  }
   // Linux wait_for_common() uses raw_spin_unlock_irq() even on the
   // already-complete path. Run its IRQ enable only after a successful wait.
   switch (isCompletionWait(Name) ? Spin::UnlockIRQ : operation(Name)) {

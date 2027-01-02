@@ -75,6 +75,11 @@ llvm::Expected<uint64_t> validateList(ExecutionBackend &CPU,
 llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                                   llvm::StringRef Name) {
   ++Calls[Name.str()];
+  if (Name == "__rcu_read_lock" || Name == "__rcu_read_unlock") {
+    if (!RCURead)
+      return failure(Name + " requires rcu_read");
+    return RCURead->update(*this, CPU, Name == "__rcu_read_lock");
+  }
   if (Name == "pv_ops.cpu.cpuid")
     return CPUID.call(*this, CPU, ABI);
   const auto &Info = ABI.info();
@@ -172,15 +177,24 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
+  const bool DeviceIRQ =
+      Name == "__dev_kfree_skb_irq" || Name == "dev_kfree_skb_irq_reason";
+  const bool ReleasePacket = DeviceIRQ || isDevicePacketFreeAny(Name) ||
+                             Name == "consume_skb" || Name == "kfree_skb" ||
+                             Name == "kfree_skb_reason" ||
+                             Name == "sk_skb_reason_drop";
   const bool Packet =
+      ReleasePacket ||
       llvm::StringSwitch<bool>(Name)
-          .Cases(
-              {"skb_put", "skb_push", "skb_pull", "skb_trim", "skb_copy_bits"},
-              true)
+          .Cases({"skb_put", "skb_push", "skb_pull", "skb_trim",
+                  "skb_copy_bits", "__alloc_skb", "__netdev_alloc_skb"},
+                 true)
           .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
                   "nla_reserve_64bit", "nla_reserve_nohdr"},
                  true)
           .Default(false);
+  const bool Purge =
+      Name == "skb_queue_purge" || Name == "skb_queue_purge_reason";
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
   const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =
@@ -193,8 +207,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "prepare_to_wait_event" || Name == "finish_wait" ||
       (Name == "schedule" && WaitEvent);
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
-      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
-      !KernelURBs::handles(Name) && Name != "seq_write" &&
+      !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !Purge &&
+      !SeqText && !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
       !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
       !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
@@ -680,13 +694,36 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return rwsemCall(CPU, Info, Name, Args[0]);
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
+  if (ReleasePacket) {
+    const bool Drop = Name == "sk_skb_reason_drop";
+    if (Drop && Args[0])
+      return failure("sk_skb_reason_drop requires a null socket");
+    const uint64_t Address = Drop ? Args[1] : Args[0];
+    if (!Address)
+      return llvm::Error::success();
+    if (!SKBAllocator)
+      return failure(Name + " requires skb_allocator");
+    std::optional<uint32_t> DeferredReason;
+    if (DeviceIRQ) {
+      DeferredReason = uint32_t(Args[1]);
+    } else if (isDevicePacketFreeAny(Name)) {
+      // Single process-context caller. The import prologue puts DAIF or
+      // EFLAGS in Args[2]. DAIF.I masks IRQs, while IF enables them.
+      const bool Masked = Info.Architecture == GuestArchitecture::AArch64
+                              ? (Args[2] & 0x80) != 0
+                              : (Args[2] & 0x200) == 0;
+      if (Masked)
+        DeferredReason = uint32_t(Args[1]);
+    }
+    return SKBAllocator->release(*this, CPU, Address, DeferredReason);
+  }
   if (Packet) {
     auto Result = socketBufferCall(CPU, ABI, Name, Args);
     if (Name == "skb_trim")
       return Result.takeError();
     return Return(std::move(Result));
   }
-  if (Enqueue)
+  if (Enqueue || Purge)
     return socketQueueCall(CPU, Name, Args[0], Args[1]).takeError();
   if (Name == "skb_unlink")
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();

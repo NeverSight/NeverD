@@ -201,8 +201,7 @@ void WorkspaceScreen::editFollowUp(QVariantMap thread) {
          if (needsSetup()) {
            if (saveFollowUp()) {
              configureDraftModel();
-             Feedback = TerminalText::tr(
-                 "Draft kept. Save your settings, then send when ready.");
+             SetupHint = ProviderHint::Draft;
            }
            return false;
          }

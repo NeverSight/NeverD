@@ -36,6 +36,18 @@ BionicResult Bionic::kernelCall(std::optional<linux_model::ServiceKind> Kind,
     Event.Number = uint32_t(A[0]);
   std::copy_n(A.begin() + (IsSyscall ? 1 : 0), Event.Arguments.size(),
               Event.Arguments.begin());
+  if (Kind == linux_model::ServiceKind::Mremap) {
+    // API 28 Bionic rejects an oversized allocation before inspecting
+    // the flags and only fetches the optional address for MREMAP_FIXED.
+    if (A[2] > uint64_t(INT64_MAX) - (PageSize - 1)) {
+      if (auto E = setErrno(linux_model::NoMemory))
+        return std::move(E);
+      return value(UINT64_MAX);
+    }
+    Event.Arguments[3] = uint32_t(A[3]);
+    if (!(Event.Arguments[3] & linux_model::RemapFixed))
+      Event.Arguments[4] = 0;
+  }
   // Raw Linux service semantics are shared. Bionic alone owns errno/-1.
   auto *Thread = Threads ? Threads->kernel() : nullptr;
   auto Returned =

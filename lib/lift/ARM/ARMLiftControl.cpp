@@ -124,14 +124,36 @@ bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
         S.emitVoidIntrinsic(Reset);
         break;
       }
+      const auto Reg = [](unsigned R) {
+        return NdVar::reg(armreg::R0 + R * sizeof(uint32_t), sizeof(uint32_t));
+      };
+      const auto Scratch = [&] {
+        for (unsigned R : {0u, 1u, 3u})
+          if (gba::isUnspecifiedResult(Service, R))
+            S.emitIntrinsic(Intrinsic::ArmGBAUnspecified, Reg(R),
+                            {NdVar::cst(Service, 4), NdVar::cst(R, 4)});
+      };
+      if (const auto *Call = gba::externalService(Service)) {
+        const unsigned First = Call->FirstRegister;
+        switch (Call->Arguments) {
+        case 0:
+          S.emitVoidIntrinsic(Call->Id);
+          break;
+        case 1:
+          S.emitVoidIntrinsic(Call->Id, {Reg(First)});
+          break;
+        case 2:
+          S.emitVoidIntrinsic(Call->Id, {Reg(First), Reg(First + 1)});
+          break;
+        default:
+          throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
+        }
+        Scratch();
+        break;
+      }
       if (Service == gba::kSqrt) {
-        const auto R0 = NdVar::reg(armreg::R0, 4);
-        S.emitIntrinsic(Intrinsic::ArmGBASqrt, R0, {R0});
-        // Only r0 has a specified result. The BIOS preserves r2.
-        for (const unsigned R : {1u, 3u})
-          S.emitIntrinsic(Intrinsic::ArmGBAUnspecified,
-                          NdVar::reg(armreg::R0 + R * 4, 4),
-                          {NdVar::cst(Service, 4), NdVar::cst(R, 4)});
+        S.emitIntrinsic(Intrinsic::ArmGBASqrt, Reg(0), {Reg(0)});
+        Scratch();
         break;
       }
       if (Service == gba::kDiv || Service == gba::kDivArm) {

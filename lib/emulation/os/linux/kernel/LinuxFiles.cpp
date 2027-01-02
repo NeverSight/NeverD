@@ -147,6 +147,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::PWrite:
   case ServiceKind::PReadV:
   case ServiceKind::PWriteV:
+  case ServiceKind::PReadV2:
+  case ServiceKind::PWriteV2:
     return positionedIO(Kind, Event, Kernel, Result);
   case ServiceKind::Readlink:
     return readLink(AtCurrentDirectory, A0, A1, A2, Result);

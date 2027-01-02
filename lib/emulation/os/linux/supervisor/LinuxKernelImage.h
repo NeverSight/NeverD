@@ -122,8 +122,11 @@ bool isCompletionWait(llvm::StringRef Name);
 inline bool isRWSpin(llvm::StringRef Name) {
   return Name.starts_with("_raw_read_") || Name.starts_with("_raw_write_");
 }
-std::optional<KernelGateCode> emitSpinGate(Arch ISA, llvm::StringRef Name,
-                                           uint8_t *Gate);
+inline bool isDevicePacketFreeAny(llvm::StringRef Name) {
+  return Name == "__dev_kfree_skb_any" || Name == "dev_kfree_skb_any_reason";
+}
+std::optional<KernelGateCode> emitIRQGate(Arch ISA, llvm::StringRef Name,
+                                          uint8_t *Gate);
 
 /// Owned by the published instance. Only original file-backed code may start
 /// a call. A module may have a different translation for every allocated
@@ -204,7 +207,10 @@ struct KernelHeap {
     IRQDomain,
     BucketTable,
     NetworkNamespace,
-    NetDevice
+    NetDevice,
+    SocketBuffer,
+    SocketBufferPageHead,
+    PendingSocketBuffer
   };
   struct Allocation {
     uint64_t Block, Requested;
@@ -612,6 +618,35 @@ struct KernelX86Instruction {
 };
 
 struct KernelServices;
+
+/// A module's linear, exclusively owned socket buffers. The caller supplies
+/// the usable head capacity for each request, independently of BTF offsets.
+struct KernelSKBAllocator {
+  uint32_t Alignment = 0, SharedSize = 0, DataRef = 0;
+  uint32_t Socket = 0, RefDst = 0, Destructor = 0, Cloned = 0;
+  uint32_t Transport = 0, Mac = 0, TrueSize = 0, Users = 0;
+  std::optional<uint32_t> Conntrack, Extensions, Device, Control;
+  // Private NET_TX completion list. No softirqs run during a guest call.
+  uint64_t PendingHead = 0;
+  uint32_t PendingCount = 0;
+  struct HeadStorage {
+    uint32_t Capacity;
+    bool PageHead;
+  };
+  uint32_t NetdevPad = 0;
+  std::map<uint32_t, HeadStorage> Capacities, NetdevCapacities;
+  static llvm::Expected<KernelSKBAllocator>
+  decode(const llvm::json::Value &Input, const KernelSocketBufferLayout &Layout,
+         unsigned WordSize);
+  llvm::json::Object report() const;
+  llvm::Expected<uint64_t>
+  allocate(KernelServices &S, ExecutionBackend &CPU, uint32_t Size,
+           uint32_t Flags, std::optional<uint64_t> NetDevice = {}) const;
+  llvm::Error release(KernelServices &S, ExecutionBackend &CPU,
+                      uint64_t Address, std::optional<uint32_t> DeferredReason);
+  llvm::Error purge(KernelServices &S, ExecutionBackend &CPU, uint64_t Head,
+                    uint64_t First, uint64_t Last, uint32_t Length) const;
+};
 class KernelCPUID {
 public:
   static constexpr uint64_t ReturnGate = ReturnPC + 48;
@@ -677,18 +712,35 @@ private:
   uint64_t Allocated = 0, Freed = 0, Failed = 0;
 };
 
+/// One module caller, backed by guest memory or arm64's current_task.
+struct KernelTaskContext {
+  uint64_t Task = 0;
+  std::shared_ptr<uint64_t> Current;
+  llvm::Error decodeAddress(const llvm::json::Object &, GuestArchitecture,
+                            uint64_t TaskBase, uint64_t TaskBytes,
+                            llvm::StringRef Label);
+};
+
 /// The state member of one caller's task_struct. Older kernels use a
 /// signed long state, newer kernels an unsigned int __state.
-struct KernelTaskState {
-  uint64_t Task = 0, Offset = 0;
+struct KernelTaskState : KernelTaskContext {
+  uint64_t Offset = 0;
   unsigned StateSize = 4;
-  std::shared_ptr<uint64_t> Current;
   static bool isSleepState(uint64_t State);
   llvm::Error decodeTask(const llvm::json::Object &, GuestArchitecture,
                          uint64_t TaskBase, uint64_t TaskBytes,
                          llvm::StringRef Label);
   llvm::Error checkState(ExecutionBackend &, KernelServices &,
                          uint32_t Expected, llvm::StringRef Label) const;
+};
+
+/// PREEMPT_RCU in a single task with no pending grace-period work.
+struct KernelRCURead : KernelTaskContext {
+  uint64_t Nesting = 0, Special = 0;
+  llvm::Error decode(const llvm::json::Value &, GuestArchitecture,
+                     uint64_t TaskBase, uint64_t TaskBytes);
+  bool agreesWith(const KernelTaskState &) const;
+  llvm::Error update(KernelServices &, ExecutionBackend &, bool Enter) const;
 };
 
 /// Observations for one caller's prepare_to_wait_event loop. No callback or
@@ -769,12 +821,14 @@ struct KernelServices {
   std::optional<KernelRWSemLayout> RWSemLayout;
   std::optional<bool> ClearRWSemReader;
   std::optional<KernelSocketBufferLayout> SocketBuffer;
+  std::optional<KernelSKBAllocator> SKBAllocator;
   bool QSpinlocks = false;
   bool QRWLocks = false;
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
   std::optional<KernelTaskState> ScheduleTask;
+  std::optional<KernelRCURead> RCURead;
   bool WaitForCompletionState = true;
   std::optional<linux_model::BoolPrefixes> Kstrtobool;
   std::optional<bool> StackMatchNumber;

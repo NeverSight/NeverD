@@ -6,10 +6,20 @@ the welcome screen lets you open or create a project. Type to filter the menu,
 move with the arrow keys and press Enter to select. The long command is
 `neverd-harness-tui`.
 
+In a narrow split, the welcome screen shortens action names. Type either
+the short or the full name to find an action. Press **Ctrl-L** to switch
+languages, **F9** to set up the model or **F10** to quit.
+
 The full-screen workspace uses the Harness GUI's graphite reading colors.
 The welcome mark collapses in small windows. At 100 columns or more, opening
 an evidence record shows it beside the conversation. Narrower terminals give
 the record the full width. Press Esc to return to the same conversation.
+When the header cannot fit both names, it keeps the active conversation
+title. The header and conversation lists keep both ends of long names
+so a version number or other identifying suffix stays visible. When you
+search for a word in the middle, the list shows that word and keeps
+the suffix when space allows. In a narrow side chat, **↳** marks the
+side chat title. Press Esc while composing to return to the main chat.
 
 On 16-color terminals the NeverD label and code keywords use the terminal's
 bright yellow. Set `NO_COLOR=1` to use your terminal's default colors.
@@ -28,7 +38,9 @@ copy behavior.
 
 If the API URL or model needs attention, press **F9** on the welcome screen
 or in a conversation. You can still read saved messages and evidence before
-configuring a provider.
+configuring a provider. If a draft brings you to setup, resizing the
+terminal changes the length of the reminder. Your text and attached
+evidence stay in the conversation until you return.
 
 For [subscription sign-in](../neverd-harness/README.md#subscription-sign-in),
 press **F6** in the provider form and choose **Sign in with Grok** or
@@ -53,6 +65,10 @@ For API providers:
    **F5** in the conversation to send it.
 
 Harness masks the API key and saves it in its normal credential store.
+Leave the key field blank to keep a saved key. To remove it, choose **F6 →
+Remove saved key** and confirm. The key field shows the pending removal.
+Press **F5** to save or **Esc** to discard the change. Typing a replacement
+key cancels the pending removal.
 Existing installations use their saved model and tool access settings.
 
 For a custom API serving multiple model families, open **F9 → F6** and

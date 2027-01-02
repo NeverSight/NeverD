@@ -163,6 +163,14 @@ std::optional<BTFScalarDefinition>
 btfScalarDefinitionByID(const BTFIntegerCallIndex &Index, uint32_t ID,
                         unsigned RegisterCount, bool RequireStatic = false);
 
+/// For a target with a direct register return, project a struct with a
+/// single, exactly fitting unsigned 64-bit member onto its carrier.
+/// Parameter checks are those of btfScalarDefinitionByID. This does not
+/// make the record a scalar type for comparison or callback matching.
+std::optional<BTFScalarDefinition>
+btfUnsignedWordResultByID(const BTFIntegerCallIndex &Index, uint32_t ID,
+                          unsigned RegisterCount);
+
 /// A unique complete struct with neither fields nor storage. A forward
 /// declaration, union or missing type cannot establish this.
 bool btfEmptyStruct(const BTFIntegerCallIndex &Index, llvm::StringRef Tag);

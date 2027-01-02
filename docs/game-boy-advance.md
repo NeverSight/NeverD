@@ -91,7 +91,7 @@ writable RAM alone cannot identify a device. Each read is a separate statement,
 even if its result is unused. The target environment supplies the device
 behavior.
 
-## BIOS arithmetic
+## BIOS services
 
 In a cartridge or multiboot image, the service number is the top byte of
 an ARM SWI operand or the entire Thumb immediate. Div (06h) divides the
@@ -122,6 +122,26 @@ use separate external functions `__gba_swi_soft_reset(void)` and
 return. The target environment supplies the new entry point and the
 hardware effects of the reset. See [GBATEK, BIOS reset
 functions](https://rust-console.github.io/gbatek-gbaonly/#bios-reset-functions).
+
+The following services call external functions supplied by the target
+environment. Each parameter passes one 32-bit register value. The functions
+return no value. A call may wait for hardware, even when its caller uses
+none of the registers afterward.
+
+| SWI | Function | Inputs |
+| --- | --- | --- |
+| 01h | `__gba_swi_register_ram_reset` | r0 selects memory and peripheral groups |
+| 02h | `__gba_swi_halt` | None |
+| 03h | `__gba_swi_stop` | None |
+| 04h | `__gba_swi_intr_wait` | r0 selects whether to discard old flags, r1 selects interrupts |
+| 05h | `__gba_swi_vblank_intr_wait` | None |
+| 27h | `__gba_swi_custom_halt` | The low byte of r2 selects the power mode |
+
+Halt preserves all registers on GBA. For the other services in this
+table, the ordinary [BIOS convention](https://rust-console.github.io/gbatek-gbaonly/#bios-functions)
+leaves r0, r1 and r3 unspecified. An explicit read of one of these
+registers before the next definition receives the same diagnostic as a
+scratch register after Sqrt. A return alone does not consume the register.
 
 ## Multiboot programs in work RAM
 

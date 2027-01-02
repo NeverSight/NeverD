@@ -26,6 +26,7 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxServiceABI.cpp
   LinuxThreadPointer.cpp
   LinuxMemory.cpp
+  LinuxRemap.cpp
   LinuxVMAName.cpp
   LinuxDeviceMappings.cpp
   LinuxResidency.cpp

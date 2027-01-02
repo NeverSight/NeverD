@@ -438,6 +438,24 @@ TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
       << Out;
 }
 
+TEST(FastARM, CartridgeWaitCannotReuseAnOldBranchAddress) {
+  BinaryImage Image = armWordsImage(
+      {
+          0xe28f3008, // adr r3,0x401010
+          0xef050000, // swi VBlankIntrWait
+          0xe12fff13, // bx r3
+          0xe12fff1e, // bx lr
+          0xe2800007, // add r0,r0,#7
+          0xe12fff1e, // bx lr
+      },
+      BinaryFormat::Raw);
+  Image.ARMGameBoyAdvance = true;
+  const auto Out = fasttest::decompile(Image, {{0x401000, "entry"}});
+  EXPECT_NE(Out.find("__gba_swi_vblank_intr_wait()"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("__gba_swi_unspecified(5, 3)"), std::string::npos) << Out;
+  EXPECT_EQ(Out.find("return r0 + 7;"), std::string::npos) << Out;
+}
+
 TEST(FastARM, CodeAfterACartridgeResetCallCannotSupplyAResult) {
   for (const bool Conditional : {false, true}) {
     SCOPED_TRACE(Conditional);

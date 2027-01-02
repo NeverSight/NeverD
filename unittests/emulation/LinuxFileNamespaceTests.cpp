@@ -2701,6 +2701,73 @@ TEST_P(LinuxFileNamespace, PositionedIORespectsBoundsAndV2Flags) {
   EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 1u);
 }
 
+TEST_P(LinuxFileNamespace, AppendFlagsApplyOnlyToTheCurrentVector) {
+  Options.LinuxKernel.emplace().GKI = AndroidGKIKernel::Android16_6_12;
+  const auto FD = open("/files/data", 2), Alias = *call(ServiceKind::Dup, FD);
+  const auto Append = open("/files/data", 2 | 02000);
+  ASSERT_EQ(call(ServiceKind::Lseek, Alias, 1, 0), 1u);
+  ASSERT_EQ(call(ServiceKind::Lseek, Append, 2, 0), 2u);
+  llvm::cantFail(cpu().write(Base + 512, {'X', 'Y'}));
+  vectors({{Base + 512, 1}, {Base + 513, 1}});
+  EXPECT_EQ(call(ServiceKind::PWriteV2, FD, Base + 256, 2, 0, UINT64_MAX,
+                 (uint64_t(1) << 32) | 0x10),
+            2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Alias, 0, 1), 1u);
+  EXPECT_EQ(call(ServiceKind::PWriteV2, Append, Base + 256, 1, 1, 0, 0x20), 1u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Append, 0, 1), 2u);
+  EXPECT_EQ(
+      call(ServiceKind::PWriteV2, Append, Base + 256, 2, UINT64_MAX, 0, 0x20),
+      2u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Append, 0, 1), 4u);
+  EXPECT_EQ(call(ServiceKind::PWrite, Append, Base + 513, 1, 0), 1u);
+  EXPECT_EQ(call(ServiceKind::PWrite, Alias, Base + 513, 1, 0), 1u);
+  vectors({{Base + 512, 1}, {Base + 8192, 1}});
+  EXPECT_EQ(
+      call(ServiceKind::PWriteV2, Alias, Base + 256, 2, UINT64_MAX, 0, 0x10),
+      1u);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 7u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Append, 0, 1), 4u);
+  vectors({{Base + 1024, 12}});
+  EXPECT_EQ(call(ServiceKind::PReadV2, FD, Base + 256, 1, 0, 0, 0x10), 7u);
+  EXPECT_EQ(bytes(Base + 1024, 7),
+            (std::vector<uint8_t>{'Y', 'X', 'X', 'Y', 'Y', 'Y', 'X'}));
+  EXPECT_EQ(
+      call(ServiceKind::PReadV2, Append, Base + 256, 1, UINT64_MAX, 0, 0x20),
+      3u);
+  EXPECT_EQ(bytes(Base + 1024, 3), (std::vector<uint8_t>{'Y', 'Y', 'X'}));
+  EXPECT_EQ(call(ServiceKind::Lseek, Append, 0, 1), 7u);
+}
+
+TEST_P(LinuxFileNamespace, NoAppendChecksFollowVectorAndRangeValidation) {
+  const auto FD = open("/files/data", 2 | 02000);
+  const auto Before = stat(FD);
+  vectors({{Base + 512, 1}});
+  EXPECT_FALSE(call(ServiceKind::PWriteV2, FD, Base + 256, 1, 0, 0, 0x20));
+  EXPECT_NE(Report.Diagnostic.find("GKI"), std::string::npos);
+  for (auto K :
+       {AndroidGKIKernel::Android15_6_6, AndroidGKIKernel::Android16_6_12,
+        AndroidGKIKernel::Android17_6_18}) {
+    Options.LinuxKernel.emplace().GKI = K;
+    const bool Old = K == AndroidGKIKernel::Android15_6_6;
+    for (auto Kind : {ServiceKind::PReadV2, ServiceKind::PWriteV2}) {
+      EXPECT_EQ(call(Kind, 99, UINT64_MAX, 1, uint64_t(-2), 0, 0x20),
+                uint64_t(-22));
+      EXPECT_EQ(call(Kind, 99, UINT64_MAX, 1, UINT64_MAX, 0, 0x20),
+                uint64_t(-9));
+      EXPECT_EQ(call(Kind, FD, UINT64_MAX, 1, 0, 0, 0x30), uint64_t(-14));
+      EXPECT_EQ(call(Kind, FD, UINT64_MAX, 0, 0, 0, 0x30), 0u);
+      EXPECT_EQ(call(Kind, FD, Base + 256, 1, INT64_MAX, 0, 0x30),
+                uint64_t(-22));
+      EXPECT_EQ(call(Kind, FD, Base + 256, 1, UINT64_MAX, 0, 0x30),
+                uint64_t(Old ? -95 : -22));
+      if (Old)
+        EXPECT_EQ(call(Kind, FD, Base + 256, 1, 0, 0, 0x20), uint64_t(-95));
+    }
+  }
+  EXPECT_EQ(stat(FD), Before);
+  EXPECT_EQ(call(ServiceKind::Lseek, FD, 0, 1), 0u);
+}
+
 TEST_P(LinuxFileNamespace, VectoredWritesShareObjectBytesAndAppendCursors) {
   const auto FD = open("/files/data", 2), Alias = *call(ServiceKind::Dup, FD),
              Reader = open("/files/data"),

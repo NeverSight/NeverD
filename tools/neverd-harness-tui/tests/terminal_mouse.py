@@ -38,6 +38,15 @@ def click(view, label):
 
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [stream("COPPER noted.")], [], []
+    # A compact caption must still activate its full workspace action.
+    fresh = root / "welcome"
+    fresh.mkdir()
+    with terminal(tui, fresh, columns=28, rows=8, project=None, mouse=True) as view:
+        view.expect("Open project…", "New project", "Model provider", "Ctrl-L",
+                    "Enter Select", "F10 Quit")
+        click(view, "Model provider")
+        view.expect("Protocol", "API URL", "Model ID", "API key", "F5", "Esc")
+        view.quit()
     _, evidence = prepare(cli, server, root)
     ws = Workspace(cli, server, root)
     try:

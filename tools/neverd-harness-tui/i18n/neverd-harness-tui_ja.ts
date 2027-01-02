@@ -682,6 +682,10 @@ F10      終了
       <translation>Ctrl-U クリア</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>下書きを保持。未送信です。</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>下書きは残っています。設定を保存してから送信してください。</translation>
     </message>
@@ -723,7 +727,7 @@ F10      終了
     </message>
     <message>
       <source>Set API URL and model</source>
-      <translation>API URL とモデルを設定</translation>
+      <translation>API URLとモデルを設定</translation>
     </message>
     <message>
       <source>Type an ID or press F3 to browse</source>
@@ -762,8 +766,12 @@ F10      終了
       <translation>ID または F3</translation>
     </message>
     <message>
+      <source>F5 removes key</source>
+      <translation>F5 でキー削除</translation>
+    </message>
+    <message>
       <source>Blank keeps key</source>
-      <translation>空欄でキーを維持</translation>
+      <translation>空欄で保持</translation>
     </message>
     <message>
       <source>If required</source>

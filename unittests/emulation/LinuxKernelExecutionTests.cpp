@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/loader/AArch64LinuxKallsyms.h"
 #include "HvfTestPolicy.h"
 #include "gtest/gtest.h"
 #include "os/linux/supervisor/LinuxKernelImage.h"
@@ -234,12 +235,17 @@ protected:
   void checkMutexOwner();
   void checkNestedMutex();
   void checkMutexRefusals();
+  void checkPacketAllocations();
+  void checkPacketPurge();
+  void checkPacketRelease();
+  void checkReceivePackets();
   void checkPacketCursors();
   void checkPacketCopy();
   void checkPacketAttributes();
   void checkPacketCursorRefusals();
   void checkPacketQueues();
   void checkPacketQueueRefusals();
+  void checkRCURead();
   void checkWaitEvent();
   void checkWaitResume();
   void checkTimedWait();
@@ -10054,6 +10060,302 @@ constexpr char PacketLayoutI386[] =
 constexpr char PacketLayout[] =
     R"(,"sk_buff_layout":{"size":232,"len":112,"data_len":116,"tail":188,"end":192,"head":200,"data":208})";
 
+TEST_P(LinuxKernelExecution, PacketAllocationsRequireExclusiveOwnership) {
+  checkPacketAllocations();
+}
+
+TEST_P(LinuxI386Execution, PacketAllocationsRequireExclusiveOwnership) {
+  checkPacketAllocations();
+}
+
+void LinuxKernelExecution::checkPacketAllocations() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"sk":8,"_skb_refdst":12,"destructor":16,"_nfct":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"sk":16,"_skb_refdst":24,"destructor":32,"_nfct":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  const std::string Start =
+      R"(,"symbol":"guest_skb_cycle","heap":{"size":4096,"fill":165})" + Layout;
+  const std::string Options =
+      Start + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+      R"(,"capacities":[{"size":42,"capacity":128},{"size":4096,"capacity":4096}]},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Exhausted : {false, true}) {
+      auto Scene = create(Fixture, Options + (Exhausted ? "2]" : "0]"));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Exhausted ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      ASSERT_TRUE(Allocator->getObject("layout"));
+      EXPECT_EQ(Allocator->getObject("layout")->getInteger("users"),
+                Small ? 60 : 92);
+      const auto *H = O.getObject("heap");
+      ASSERT_TRUE(H);
+      EXPECT_EQ(H->getString("live"), "0x0");
+      EXPECT_EQ(H->getString("allocations"), Exhausted ? "0x0" : "0x4");
+      EXPECT_EQ(H->getString("frees"), H->getString("allocations"));
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{"1", "missing __alloc_skb capacity"},
+                           {"3", "requires zero flags"},
+                           {"4", "NUMA_NO_NODE"},
+                           {"5", "linked sk_buff"},
+                           {"6", "exclusive sk_buff"},
+                           {"7", "exclusive sk_buff"},
+                           {"8", "exclusive sk_buff"},
+                           {"9", "exclusive sk_buff"},
+                           {"10", "exclusive sk_buff"},
+                           {"11", "private skb_shared_info"},
+                           {"12", "private skb_shared_info"},
+                           {"13", "original linear storage"},
+                           {"14", "original linear storage"},
+                           {"15", "original device or allocator"},
+                           {"16", "live __alloc_skb"},
+                           {"17", "null socket"},
+                           {"18", "exclusive sk_buff"},
+                           {"19", "exclusive sk_buff"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene = create("skb_alloc-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto *H = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_TRUE(H);
+    EXPECT_EQ(H->getString("live"), (llvm::StringRef(Mode) == "16" ||
+                                     (Mode[1] == 0 && Mode[0] <= '4'))
+                                        ? "0x0"
+                                        : "0x1");
+  }
+  for (auto [From, To] : {std::pair{"\"alignment\":64", "\"alignment\":48"},
+                          {"\"size\":4096", "\"size\":42"},
+                          {"\"capacity\":128", "\"capacity\":32"},
+                          {"\"dataref\":", "\"missing\":"},
+                          {"\"users\":", "\"cloned_field\":"}}) {
+    std::string Bad = Options + "0]";
+    Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
+    auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+std::string receivePacketLayout(bool Small) {
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":64,"len":24,"data_len":28,"tail":40,"end":44,"head":48,"data":52})"
+          : R"(,"sk_buff_layout":{"size":96,"len":48,"data_len":52,"tail":64,"end":68,"head":72,"data":80})";
+  const std::string Fields =
+      Small
+          ? R"({"dev":8,"sk":12,"_skb_refdst":16,"destructor":20,"cloned":32,"active_extensions":33,"transport_header":34,"mac_header":36,"truesize":56,"users":60,"shared_size":24,"dataref":4})"
+          : R"({"dev":16,"sk":24,"_skb_refdst":32,"destructor":40,"cloned":56,"active_extensions":57,"transport_header":58,"mac_header":60,"truesize":88,"users":92,"shared_size":32,"dataref":8})";
+  return Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields;
+}
+
+TEST_P(LinuxKernelExecution, PacketPurgeValidatesAllOwnersBeforeRelease) {
+  checkPacketPurge();
+}
+
+TEST_P(LinuxI386Execution, PacketPurgeValidatesAllOwnersBeforeRelease) {
+  checkPacketPurge();
+}
+
+void LinuxKernelExecution::checkPacketPurge() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Start =
+      R"(,"symbol":"guest_packet_purge","spinlock_layout":"qspinlock")";
+  const auto Options =
+      Start + R"(,"heap":{"size":4096,"fill":165})" +
+      receivePacketLayout(Small) +
+      R"(,"capacities":[{"size":42,"capacity":128}],"netdev":{"padding":64,"capacities":[{"size":43,"capacity":256,"head_frag":true}]}},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Empty : {false, true}) {
+      auto Scene = create(Fixture, Empty ? Start + R"(,"arguments":[7])"
+                                         : Options + "0]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x2A");
+      if (!Empty) {
+        const auto *Heap = O.getObject("heap");
+        ASSERT_TRUE(Heap);
+        EXPECT_EQ(Heap->getString("live"), "0x0");
+        EXPECT_EQ(Heap->getString("frees"), "0xC");
+        EXPECT_EQ(Heap->getString("allocations"), "0xC");
+      }
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{1u, "exclusive sk_buff"},
+                           {2u, "purge backlink"},
+                           {3u, "purge chain length"},
+                           {4u, "original linear storage"},
+                           {5u, "head overlaps"},
+                           {6u, "live __alloc_skb"}}) {
+    SCOPED_TRACE(Mode);
+    auto Scene =
+        create("skb_alloc-O2.ko", Options + std::to_string(Mode) + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto &R = *Scene->Run;
+    auto Stop = llvm::cantFail(R.run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto *Heap = Snapshot.getAsObject()->getObject("heap");
+    ASSERT_TRUE(Heap);
+    EXPECT_EQ(Heap->getString("live"), "0x3");
+    EXPECT_EQ(Heap->getString("frees"), "0x0");
+    const unsigned W = Small ? 4 : 8;
+    auto First = llvm::cantFail(R.readMemory(HeapBase, 2 * W));
+    auto Head = Small ? read32le(First.data() + W) : read64le(First.data() + W);
+    ASSERT_NE(Head, 0u);
+    auto Links = llvm::cantFail(R.readMemory(Head, 2 * W + 4));
+    EXPECT_EQ(Small ? read32le(Links.data()) : read64le(Links.data()),
+              HeapBase);
+    EXPECT_EQ(read32le(Links.data() + 2 * W), Mode == 3 ? 2u : 3u);
+  }
+}
+
+TEST_P(LinuxKernelExecution, PacketReleaseHonorsGuestInterruptMask) {
+  checkPacketRelease();
+}
+
+TEST_P(LinuxI386Execution, PacketReleaseHonorsGuestInterruptMask) {
+  checkPacketRelease();
+}
+
+void LinuxKernelExecution::checkPacketRelease() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Layout =
+      Small
+          ? R"(,"sk_buff_layout":{"size":112,"len":72,"data_len":76,"tail":88,"end":92,"head":96,"data":100})"
+          : R"(,"sk_buff_layout":{"size":144,"len":96,"data_len":100,"tail":112,"end":116,"head":120,"data":128})";
+  const std::string Fields =
+      Small
+          ? R"({"sk":12,"_skb_refdst":64,"destructor":68,"cloned":80,"active_extensions":81,"transport_header":82,"mac_header":84,"truesize":104,"users":108,"shared_size":24,"dataref":4)"
+          : R"({"sk":24,"_skb_refdst":80,"destructor":88,"cloned":104,"active_extensions":105,"transport_header":106,"mac_header":108,"truesize":136,"users":140,"shared_size":32,"dataref":8)";
+  auto Options = [&](std::string CB, unsigned Mode) {
+    return R"(,"symbol":"guest_packet_release","heap":{"fill":165,"size":4096})" +
+           Layout + R"(,"skb_allocator":{"alignment":64,"layout":)" + Fields +
+           CB +
+           R"(},"capacities":[{"size":42,"capacity":128}]},"arguments":[)" +
+           std::to_string(Mode) + "]";
+  };
+  const std::string Control = Small ? R"(,"cb":16)" : R"(,"cb":32)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (unsigned Mode : {0u, 1u, 4u}) {
+      auto Scene = create(Fixture, Options(Mode == 1 ? "" : Control, Mode));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Mode == 4 ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      const auto *Queue = Allocator->getObject("tx_completion");
+      if (Mode == 1) {
+        EXPECT_FALSE(Queue);
+      } else {
+        ASSERT_TRUE(Queue);
+        EXPECT_EQ(Queue->getInteger("pending"), Mode == 4 ? 8 : 4);
+        ASSERT_TRUE(Queue->getString("head"));
+        EXPECT_NE(Queue->getString("head"), "0x0");
+      }
+      const auto *Heap = O.getObject("heap");
+      ASSERT_TRUE(Heap);
+      EXPECT_EQ(Heap->getString("live"), Mode == 1   ? "0x0"
+                                         : Mode == 4 ? "0x8"
+                                                     : "0x4");
+      EXPECT_EQ(Heap->getString("failed"), Mode == 4 ? "0x1" : "0x0");
+      EXPECT_EQ(Heap->getString("frees"), "0x2");
+    }
+  }
+  for (auto [Mode, Why] : {std::pair{0u, "layout.cb"},
+                           {2u, "exclusive sk_buff"},
+                           {3u, "live __alloc_skb"}}) {
+    auto Scene = create("skb_alloc-O2.ko", Options(Mode ? Control : "", Mode));
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+  for (auto Bad : {R"(,"cb":4)", R"(,"cb":33)", R"(,"cb":64)"}) {
+    auto Scene = create("skb_alloc-O2.ko", Options(Bad, 0));
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
+TEST_P(LinuxKernelExecution, ReceivePacketAllocationReservesHeadroom) {
+  checkReceivePackets();
+}
+
+TEST_P(LinuxI386Execution, ReceivePacketAllocationReservesHeadroom) {
+  checkReceivePackets();
+}
+
+void LinuxKernelExecution::checkReceivePackets() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  auto Options =
+      R"(,"symbol":"guest_netdev_cycle","heap":{"size":4096,"fill":165})" +
+      receivePacketLayout(Small) +
+      R"(,"netdev":{"padding":64,"capacities":[{"size":42,"capacity":256,"head_frag":false},{"size":43,"capacity":256,"head_frag":true},{"size":4096,"capacity":4352,"head_frag":true}]}},"arguments":[)";
+  for (auto Fixture : {"skb_alloc-O0.ko", "skb_alloc-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (bool Exhausted : {false, true}) {
+      auto Scene = create(Fixture, Options + (Exhausted ? "3]" : "0]"));
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), Exhausted ? "0x63" : "0x2A");
+      const auto *Allocator = O.getObject("skb_allocator");
+      ASSERT_TRUE(Allocator);
+      ASSERT_TRUE(Allocator->getObject("netdev"));
+      EXPECT_EQ(Allocator->getObject("netdev")->getInteger("padding"), 64);
+      const auto *H = O.getObject("heap");
+      ASSERT_TRUE(H);
+      EXPECT_EQ(H->getString("live"), "0x0");
+      EXPECT_EQ(H->getString("frees"), Exhausted ? "0x0" : "0x2");
+    }
+  }
+  for (auto [Mode, Why] :
+       {std::pair{"1", "missing __netdev_alloc_skb capacity"},
+        {"2", "exclusive sk_buff"}}) {
+    auto Scene = create("skb_alloc-O2.ko", Options + Mode + "]");
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Why), std::string::npos) << Stop.Diagnostic;
+  }
+  for (auto [From, To] : {std::pair{"\"padding\":64", "\"padding\":24"},
+                          {"\"size\":43", "\"size\":42"},
+                          {"\"capacity\":256", "\"capacity\":64"},
+                          {"\"head_frag\":true", "\"head_frag\":1"},
+                          {"\"dev\":", "\"unknown\":"}}) {
+    std::string Bad = Options + "0]";
+    Bad.replace(Bad.rfind(From), llvm::StringRef(From).size(), To);
+    auto Scene = create("skb_alloc-O2.ko", Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
+}
+
 TEST_P(LinuxKernelExecution, PacketCursorsKeepPayloadAndFragmentBoundaries) {
   checkPacketCursors();
 }
@@ -10383,6 +10685,72 @@ void LinuxKernelExecution::checkPacketQueueRefusals() {
   Reject(3, Detached, 128, A, "backlinks");
   Reject(4, Detached, Length, 3, "not in the queue");
   Reject(4, B, 64, A, "chain");
+}
+
+TEST_P(LinuxKernelExecution, RCUReadNestingTracksTheCurrentTask) {
+  checkRCURead();
+}
+
+TEST_P(LinuxI386Execution, RCUReadNestingTracksTheCurrentTask) {
+  checkRCURead();
+}
+
+void LinuxKernelExecution::checkRCURead() {
+  const bool Arm = GetParam().ISA == GuestArchitecture::AArch64;
+  const std::string Task =
+      Arm ? R"(,"current_task":{"size":4096},"rcu_read":{"task":"current_task")"
+          : R"(,"heap":{"size":4096,"fill":0},"rcu_read":{"task":"0x60000000")";
+  const auto Start = R"(,"symbol":"guest_rcu")" + Task;
+  const auto Options =
+      Start + R"(,"nesting_offset":16,"special_offset":20},"arguments":[)" +
+      (Arm ? "0," : R"("0x60000000",)");
+  for (auto Fixture : {"rcu-O0.ko", "rcu-O2.ko"}) {
+    SCOPED_TRACE(Fixture);
+    for (unsigned Mode = 0; Mode <= 4; ++Mode) {
+      SCOPED_TRACE(Mode);
+      auto Scene = create(Fixture, Options + std::to_string(Mode) + "]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      if (Mode) {
+        EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+        EXPECT_NE(Stop.Diagnostic.find(Mode == 4 ? "rcu_read_unlock_special"
+                                                 : "rcu_read_lock_nesting"),
+                  std::string::npos)
+            << Stop.Diagnostic;
+      } else {
+        ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      }
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      const auto *Reader = O.getObject("rcu_read");
+      ASSERT_TRUE(Reader);
+      uint64_t Base = 0;
+      ASSERT_FALSE(
+          Reader->getString("task").value_or("").getAsInteger(0, Base));
+      if (Arm)
+        EXPECT_EQ(O.getString("current_task_base"), Reader->getString("task"));
+      else
+        EXPECT_EQ(Base, HeapBase);
+      EXPECT_EQ(Reader->getInteger("nesting_offset"), 16);
+      EXPECT_EQ(Reader->getInteger("special_offset"), 20);
+      auto Bytes = llvm::cantFail(Scene->Run->readMemory(Base + 16, 8));
+      constexpr uint32_t Depth[] = {0, 0, 0x3fffffff, UINT32_MAX, 1};
+      EXPECT_EQ(read32le(Bytes.data()), Depth[Mode]);
+      EXPECT_EQ(read32le(Bytes.data() + 4), Mode == 4 ? 1u : 0u);
+      if (!Mode)
+        EXPECT_EQ(O.getString("return_value"), "0x2A");
+    }
+  }
+  for (auto Bad :
+       {R"(,"nesting_offset":16})",
+        R"(,"nesting_offset":14,"special_offset":20})",
+        R"(,"nesting_offset":16,"special_offset":16})",
+        R"(,"nesting_offset":16,"special_offset":65536})",
+        R"(,"nesting_offset":16,"special_offset":20},"mutex_owner":8192)"}) {
+    auto Scene = create("rcu-O2.ko", Start + Bad);
+    ASSERT_FALSE(bool(Scene)) << Bad;
+    llvm::consumeError(Scene.takeError());
+  }
 }
 
 TEST_P(LinuxKernelExecution, WaitEventChecksTaskStateAndQueueOwnership) {
@@ -16466,6 +16834,228 @@ TEST(LinuxKernelMapping, FlatArm64SeparatesAnalysisAndGuestAddresses) {
   ASSERT_FALSE(bool(BigEndian));
   EXPECT_NE(llvm::toString(BigEndian.takeError()).find("little-endian"),
             std::string::npos);
+}
+
+TEST(LinuxKernelMapping, SplitsLegacyArm64EFIOnlyAtProvenBoundaries) {
+  constexpr uint64_t Link = 0xffffffc000080000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0;
+  Image.Raw.assign(0x8000, 0);
+  auto *H = Image.Raw.data();
+  write32le(H, 0x91005a4d);
+  write32le(H + 4, 0x140003ff);
+  write64le(H + 8, 0x80000);
+  write64le(H + 16, 0x9000);
+  write32le(H + 56, 0x644d5241);
+  write32le(H + 0x1000, 0xd65f03c0);
+  write32le(H + 0x5800, 0xd65f03c0);
+  H[0x7000] = 42;
+  auto &Header = Image.addSegment("<PE headers>", 0, 0x1000);
+  Header.Flags = SegmentFlags::Readable;
+  Header.FileSz = Header.Size;
+  Header.Data.assign(H, H + Header.FileSz);
+  auto &Text = Image.addSegment(".text", 0x1000, 0x8000);
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Writable |
+               SegmentFlags::Executable;
+  Text.FileOff = 0x1000;
+  Text.FileSz = 0x7000;
+  Text.Data.assign(H + Text.FileOff, H + Image.Raw.size());
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->LinkedTextBase = Link;
+  // The init boundary itself need not be a published text label.
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x5040, 0x5800};
+  Meta->ReadOnlyData = {0x3000, 0x4000};
+  Meta->LinkerAddresses[0x5000].Name = "_sinittext";
+  Meta->LinkerAddresses[0x5804].Name = "_einittext";
+  Meta->LinkerAddresses[0x7000].Name = "init_thread_union";
+  Meta->EmbeddedData.emplace_back(0x7000, 0x1000);
+  Image.AArch64LinuxKernel = Meta;
+
+  auto Plan = mapKernelImage(Image, 0x9000);
+  ASSERT_TRUE(bool(Plan)) << llvm::toString(Plan.takeError());
+  const auto &Regions = Plan->Image.Regions;
+  ASSERT_EQ(Regions.size(), 6u);
+  const uint64_t Starts[] = {0, 0x1000, 0x3000, 0x5000, 0x6000, 0x7000};
+  const unsigned Flags[] = {Read,           Read | Execute, Read,
+                            Read | Execute, Read,           Read | Write};
+  for (size_t I = 0; I < Regions.size(); ++I) {
+    EXPECT_EQ(Regions[I].Address, Link + Starts[I]);
+    EXPECT_EQ(Regions[I].Permissions, Flags[I]);
+  }
+  ASSERT_EQ(Regions.back().Bytes.size(), 0x2000u);
+  EXPECT_EQ(Regions.back().Bytes[0], 42u);
+  EXPECT_EQ(Regions.back().Bytes[0x1000], 0u);
+  const auto &Layout = static_cast<const KernelLayout &>(*Plan->RuntimeData);
+  EXPECT_TRUE(Layout.executable(Link + 0x1000));
+  EXPECT_TRUE(Layout.executable(Link + 0x5800));
+  EXPECT_FALSE(Layout.executable(Link + 0x5800, 8));
+  for (auto Offset : {0, 0x3000, 0x4000, 0x5804, 0x6000, 0x7000, 0x8000})
+    EXPECT_FALSE(Layout.executable(Link + Offset));
+
+  auto Reject = [&] {
+    auto Bad = mapKernelImage(Image, 0x9000);
+    ASSERT_FALSE(bool(Bad));
+    EXPECT_NE(llvm::toString(Bad.takeError()).find("writable executable"),
+              std::string::npos);
+  };
+  H[4] ^= 1;
+  Reject();
+  H[4] ^= 1;
+  ++Text.FileOff;
+  Reject();
+  --Text.FileOff;
+  Meta->ReadOnlyData.second = 0x5004;
+  Reject();
+  Meta->ReadOnlyData.second = 0x4000;
+  Meta->LinkerAddresses[0x6000].Name = "_einittext";
+  Reject();
+  Meta->LinkerAddresses.erase(0x6000);
+  Meta->EmbeddedTextStarts.push_back(0x7000);
+  Reject();
+  Meta->EmbeddedTextStarts.pop_back();
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x6000};
+  Reject();
+  Meta->EmbeddedTextStarts = {0x1000, 0x2000, 0x5000};
+  Meta->EmbeddedData.front().second += 1;
+  Reject();
+  Meta->EmbeddedData.front().second -= 1;
+  Meta->LinkerAddresses.erase(0x7000);
+  Reject();
+}
+
+TEST(LinuxKernelMapping,
+     LegacyBootSeparatesPointersVersionValuesAndPackedData) {
+  constexpr uint64_t Link = 0xffffff8008080000;
+  constexpr uint64_t Table = 0x6000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Base = 0;
+  Image.Raw.assign(0x9000, 0);
+  auto *H = Image.Raw.data();
+  write32le(H, 0x14001400); // b _sinittext
+  write64le(H + 8, 0x80000);
+  write64le(H + 16, Image.Raw.size());
+  write32le(H + 56, 0x644d5241);
+  std::copy_n("alpha\0zeta", 11, H + 0x3030);
+  auto &S = Image.addSegment("Image", 0, Image.Raw.size());
+  S.FileSz = S.Size;
+  S.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  auto Meta = std::make_shared<AArch64LinuxKernelMetadata>();
+  Meta->LinkedTextBase = Link;
+  Meta->ReadOnlyData = {0x3000, 0x4000};
+  Meta->EmbeddedTextStarts = {0x1100, 0x5040};
+  Meta->LinkerAddresses[0x1000].Name = "_stext";
+  Meta->LinkerAddresses[0x2000].Name = "__hyp_text_end";
+  Meta->LinkerAddresses[0x5000].Name = "_sinittext";
+  Meta->LinkerAddresses[0x5800].Name = "_einittext";
+  Meta->EmbeddedData = {{0x7000, 0x1000}, {0x8000, 17}};
+  linux_arm64::KernelSymbols Symbols;
+  Symbols.LegacyBoot = AArch64LinuxLegacyBoot{0x2000, 0x7000};
+  Meta->EmbeddedTextNames =
+      std::make_shared<linux_arm64::KernelTextNames>(Symbols);
+  Meta->ExportBoundaries = {
+      {"__start___ksymtab", 0x3000},     {"__stop___ksymtab", 0x3010},
+      {"__start___ksymtab_gpl", 0x3010}, {"__stop___ksymtab_gpl", 0x3020},
+      {"__start___kcrctab", 0x3020},     {"__stop___kcrctab", 0x3028},
+      {"__start___kcrctab_gpl", 0x3028}, {"__stop___kcrctab_gpl", 0x3030}};
+  Image.AArch64LinuxKernel = Meta;
+  Meta->BootRelocations = {Table, 9 * 24};
+  const auto Record = [&](unsigned I, uint64_t Offset, uint64_t Value) {
+    auto *At = H + Table + I * 24;
+    write64le(At, Link + Offset);
+    write64le(At + 8, R_AARCH64_RELATIVE);
+    write64le(At + 16, Value);
+  };
+  Record(0, 0x2000, Link - 0x80000);
+  Record(1, 0x3000, Link + 0x1100);
+  Record(2, 0x3008, Link + 0x3030);
+  Record(3, 0x3010, Link + 0x8000);
+  Record(4, 0x3018, Link + 0x3036);
+  Record(5, 0x3028, 0xffffffff);
+  Record(6, 0x3020, 9);
+  Record(7, 0x8001, Link + 0x1100);
+  Record(8, 0x8009, Link + 0x2000);
+  const auto Map = [&](uint64_t Available = 0x9000) {
+    S.Data.assign(Image.Raw.begin(), Image.Raw.end());
+    return mapKernelImage(Image, Available);
+  };
+  auto Plan = Map();
+  ASSERT_TRUE(bool(Plan)) << llvm::toString(Plan.takeError());
+  const auto &Layout = static_cast<const KernelLayout &>(*Plan->RuntimeData);
+  EXPECT_EQ(Layout.Relocations, 9u);
+  EXPECT_TRUE(Layout.executable(Link + 0x1100));
+  EXPECT_FALSE(Layout.executable(Link + 0x2004));
+  EXPECT_FALSE(Layout.executable(Link + 0x8000));
+  const auto &Regions = Plan->Image.Regions;
+  ASSERT_EQ(Regions.size(), 6u);
+  EXPECT_EQ(Regions.front().Permissions, Read);
+  EXPECT_EQ(read64le(Regions[1].Bytes.data() + 0x1000), Link - 0x80000);
+  EXPECT_EQ(read64le(Regions[2].Bytes.data() + 0x20), 9u);
+  EXPECT_EQ(read64le(Regions[2].Bytes.data() + 0x28), 0xffffffffu);
+  EXPECT_EQ(Regions.back().Permissions, Read | Write);
+  EXPECT_EQ(read64le(Regions.back().Bytes.data() + 0x1001), Link + 0x1100);
+  EXPECT_EQ(read64le(Regions.back().Bytes.data() + 0x1009), Link + 0x2000);
+  EXPECT_EQ(read64le(S.Data.data() + 0x8001), 0u);
+  const auto Reject = [&] {
+    auto Bad = Map();
+    ASSERT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(read64le(S.Data.data() + 0x8001), 0u);
+  };
+  // The final page-directory pages are part of the boot allocation,
+  // even if the raw file stops at the end of the data segment.
+  write64le(H + 16, 0xc000);
+  Record(8, 0x8009, Link + 0xb000);
+  Reject(); // boot size exceeds the available RAM
+  auto Extended = Map(0xc000);
+  ASSERT_TRUE(bool(Extended)) << llvm::toString(Extended.takeError());
+  EXPECT_EQ(Extended->Image.MappedBytes, 0xc000u);
+  const auto &Tail = Extended->Image.Regions.back();
+  EXPECT_EQ(Tail.Permissions, Read | Write);
+  ASSERT_EQ(Tail.Bytes.size(), 0x5000u);
+  EXPECT_EQ(read64le(Tail.Bytes.data() + 0x1009), Link + 0xb000);
+  EXPECT_EQ(read64le(Tail.Bytes.data() + 0x4000), 0u);
+  const auto &Full = static_cast<const KernelLayout &>(*Extended->RuntimeData);
+  EXPECT_TRUE(Full.range(Link + 0xbfff));
+  EXPECT_FALSE(Full.executable(Link + 0xb000));
+  EXPECT_FALSE(Full.range(Link + 0xc000));
+  Meta->BootEnd = 0xb000;
+  auto Conflict = Map(0xc000);
+  ASSERT_FALSE(bool(Conflict));
+  llvm::consumeError(Conflict.takeError());
+  Meta->BootEnd = 0;
+  write64le(H + 16, 0x8000);
+  Record(8, 0x8009, Link + 0x2000);
+  Reject();
+  write64le(H + 16, 0x9000);
+  Meta->BootRelocations.second = 0;
+  Reject();
+  Meta->BootRelocations.second = 9 * 24;
+  Record(0, 0x2000, Link - 0x1000);
+  Reject();
+  Record(0, 0x2008, Link);
+  Reject();
+  Record(0, 0x2000, Link - 0x80000);
+  Record(8, 0x8009, 9);
+  Reject();
+  Record(8, 0x8009, Link - 0x80000);
+  Reject();
+  Record(8, 0x800a, Link);
+  Reject();
+  Record(8, 0x1001, Link);
+  Reject();
+  Record(7, 0x8001, 0);
+  Record(8, 0x8008, 0);
+  Reject();
+  Record(8, 0x8009, Link);
+  Meta->EmbeddedData.pop_back();
+  Reject();
+  Meta->EmbeddedData.emplace_back(0x8000, 17);
+  write32le(H, 0x14000400);
+  Reject();
 }
 
 TEST(LinuxKernelMapping, Arm64BootRelaUsesPrivateDataAndRejectsConflicts) {

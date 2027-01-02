@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import CTRL_L, F5, REPO, Workspace, run_fixture, stream, terminal
 
-F1, F9 = b"\x1bOP", b"\x1b[20~"
+F1, F3, F9 = b"\x1bOP", b"\x1bOR", b"\x1b[20~"
 
 
 def catalog(code):
@@ -25,6 +25,11 @@ def desktop_catalog(code):
     path = REPO / "tools/neverd-harness/i18n" / f"neverd-harness_{code.replace('-', '_')}.ts"
     return {(group.findtext("name"), msg.findtext("source")): msg.findtext("translation")
             for group in ET.parse(path).iter("context") for msg in group.findall("message")}
+
+
+def notice(*texts):
+    """Match the complete notice on its own line, excluding field placeholders."""
+    return re.compile(r"^ *(?:" + "|".join(map(re.escape, texts)) + r") *$", re.MULTILINE)
 
 
 def help_text(tui, directory, *options):
@@ -56,7 +61,23 @@ def exercise(tui, cli, root, server):
         assert labels["Unknown option '%1'."].replace("%1", "not-an-option") in (
             invalid.stderr.decode("utf-8")), code
         with terminal(tui, root, columns=42, rows=12, language=None, project=None) as view:
-            view.expect("F9", labels["Set API URL and model"], labels["Workspace"], "Ctrl-L")
+            setup = "F9 " + labels["Set API URL and model"]
+            view.expect(setup, labels["Workspace"], "Ctrl-L")
+            desktop = desktop_catalog(code)
+            new_project = desktop["ProjectSidebar", "New project"]
+            open_project = desktop["ProjectSidebar", "Open project…"]
+            _, select, quit_action = labels["↑↓ Choose  Enter Select  F10 Quit"].split("  ")
+            for width, height in ((32, 12), (28, 8)):
+                view.resize(width, height)
+                view.expect(setup, labels["Workspace"], open_project, new_project,
+                            labels["Model provider"], desktop["AppearanceSettings", "Language"],
+                            "Ctrl-L", select, quit_action)
+            view.write(new_project.encode())
+            view.expect(new_project, absent=(open_project,))
+            view.write(b"\x15")
+            view.expect(open_project, "Ctrl-L")
+            view.resize(42, 12)
+            view.expect(setup, labels["Workspace"], "Ctrl-L")
             view.write(CTRL_L)
             view.expect(labels["Language for this session"], f"·  {code}", "Esc")
             view.write(b"\x1b")
@@ -67,7 +88,7 @@ def exercise(tui, cli, root, server):
             # A short split still shows the entire URL and longest protocol.
             view.resize(28, 8)
             view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
-                        "responses", "https://api.openai.com/v1", "F5", "Esc")
+                        "responses", "https://api.openai.com/v1", labels["If required"], "F5", "Esc")
             view.write(b"\x1b[A\x1b[C")
             view.expect("chat-completions", "https://api.openai.com/v1", "F5")
             view.write(b"\x1b[D\t")
@@ -75,12 +96,22 @@ def exercise(tui, cli, root, server):
             view.resize(42, 12)
             view.expect("https://api.openai.com/v1", "F5")
             view.write(b"\x15" + F5)
-            view.expect(labels["Enter the API URL and model ID."])
+            both = labels["Enter the API URL and model ID."]
+            view.expect(both)
+            # A validation notice changes with the available space. Keep
+            # both field names, the complete hint and the input rows.
+            view.resize(28, 8)
+            view.expect(labels["API URL"], labels["Model ID"], "F5", "Esc",
+                        notice(both, labels["Set API URL and model"]))
+            view.write(F3)
+            view.expect(notice(labels["Enter the API URL before browsing models."],
+                               labels["Enter the API URL."]))
+            view.resize(42, 12)
+            view.expect(labels["Enter the API URL before browsing models."])
             view.write(b"\tfixture" + F5)
             view.expect(labels["Enter the API URL."])
             view.write(F1)
             view.expect(labels["Keyboard"], "F2")
-            desktop = desktop_catalog(code)
             assert desktop["CodeEditor", "Find"], code
             for source in ("L%1", "VM row %1"):
                 assert "%1" in desktop["EvidenceView", source], code
@@ -105,7 +136,17 @@ def exercise(tui, cli, root, server):
             view.resize(28, 8)
             view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
                         "F5", "Esc")
-            view.write(b"\t\tmask")
+            view.write(b"\t\x15" + F5)
+            view.expect("https://resume.invalid/v1", "F5", "Esc",
+                        notice(labels["Enter a model ID or press F3 to choose one."],
+                               labels["ID or F3"]))
+            view.resize(80, 16)
+            view.expect(labels["Enter a model ID or press F3 to choose one."])
+            view.resize(28, 8)
+            view.expect("https://resume.invalid/v1", "F5", "Esc")
+            view.write(b"fixture\t")
+            view.expect("▎" + labels["If required"])
+            view.write(b"mask")
             masked = view.expect(labels["API key"], "••••")
             assert "mask" not in masked
             view.quit()

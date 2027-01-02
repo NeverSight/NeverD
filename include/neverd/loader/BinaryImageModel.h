@@ -1107,21 +1107,44 @@ struct BinaryImage {
       return Sym.IsBoundaryGuess && isSynthesizedFuncName(Sym.Name);
     };
     std::set<va_t> Guesses;
+    auto Hint = Guesses.end();
     for (const auto &Sym : Symbols)
       if (Guessed(Sym))
-        Guesses.insert(Sym.Addr);
+        Hint = std::next(Guesses.insert(Hint, Sym.Addr));
     // Most images have no guesses, and those that do have few: drop the
     // confirmed ones rather than collecting every confirmed address.
     if (Guesses.empty())
       return Guesses;
-    for (const auto &Sym : Symbols)
-      if (!Guessed(Sym))
-        Guesses.erase(Sym.Addr);
+    // Merge the guesses with the sorted code ranges and with any ordered
+    // part of the symbol table. An earlier address can only remove an
+    // element behind Next, so even an out-of-order alias keeps it valid.
+    const auto Confirm = [&](const auto &Items, auto Address, auto Proves) {
+      auto Next = Guesses.begin();
+      va_t Last = 0;
+      for (const auto &Item : Items) {
+        const va_t Addr = Address(Item);
+        if (Addr < Last) {
+          if (Proves(Item))
+            Guesses.erase(Addr);
+          continue;
+        }
+        Last = Addr;
+        while (Next != Guesses.end() && *Next < Addr)
+          ++Next;
+        if (Next != Guesses.end() && *Next == Addr && Proves(Item))
+          Next = Guesses.erase(Next);
+      }
+    };
+    Confirm(
+        Symbols, [](const Symbol &Sym) { return Sym.Addr; },
+        [&](const Symbol &Sym) { return !Guessed(Sym); });
     for (const auto &Exported : Exports)
       Guesses.erase(Exported.Addr);
-    for (const auto &[Start, End] : KnownCodeRanges)
-      if (Guesses.count(Start) && !isFunctionContinuationAt(Start))
-        Guesses.erase(Start);
+    Confirm(
+        KnownCodeRanges, [](const auto &Range) { return Range.first; },
+        [&](const auto &Range) {
+          return !isFunctionContinuationAt(Range.first);
+        });
     if (!CodeNamedFunctionStarts.empty())
       for (auto It = Guesses.begin(); It != Guesses.end();)
         It =

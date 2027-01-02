@@ -122,6 +122,9 @@ public:
   /// any already (FunctionExplorer::followInferredEnds()).
   llvm::SmallVector<FunctionExplorer::InferredEnd, 0> Ends;
   bool FollowedEnds = false;
+  /// Reserved for a listing. A repeated summary needs a fresh walk, for
+  /// example after learning that a call does not return.
+  bool ForListing = false;
   /// The cases of its computed jumps the walk went on to, by the address of
   /// the jump. The code on the way to each jump alone names them: the
   /// function's values have to say the same.
@@ -152,7 +155,11 @@ public:
   void dropBody(size_t I) { drop(Bodies, I); }
   void dropWalk(size_t I) { drop(Walks, I); }
   const KeptBody *body(size_t I) const { return find(Bodies, I); }
-  const KeptWalk *walk(size_t I) const { return find(Walks, I); }
+  const KeptWalk *walk(size_t I, bool Listing = false) const {
+    const auto *W = find(Walks, I);
+    return W && W->ForListing == Listing ? W : nullptr;
+  }
+  void keepForListing(size_t I) { Walks[I]->ForListing = true; }
 
 private:
   template <typename Item> using Items = std::vector<std::unique_ptr<Item>>;

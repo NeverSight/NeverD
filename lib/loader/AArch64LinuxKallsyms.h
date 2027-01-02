@@ -133,6 +133,7 @@ struct KernelSymbols {
   std::vector<Symbol> KVMHostHandlers;
   std::optional<va_t> RelaStart, RelaEnd;
   std::optional<size_t> RelativeBaseField;
+  std::optional<AArch64LinuxLegacyBoot> LegacyBoot;
 
   /// The candidate text symbol containing an alternatives site or target.
   /// Local inner labels must be the sole symbol at their address.
@@ -171,6 +172,7 @@ struct KernelSymbols {
 /// a transient input buffer. Entry order follows EmbeddedTextStarts.
 struct KernelTextNames {
   explicit KernelTextNames(const KernelSymbols &Symbols);
+  std::optional<AArch64LinuxLegacyBoot> LegacyBoot;
   void append(va_t Limit, va_t Bound, llvm::ArrayRef<uint8_t> Group);
   void visit(llvm::ArrayRef<va_t> Starts,
              llvm::function_ref<void(va_t, llvm::StringRef)> Visit) const;
@@ -197,6 +199,8 @@ struct KernelTextNames {
   bool localDefinition(size_t Index, llvm::StringRef Expected) const;
   /// An unaliased local t with this exact spelling.
   bool soleLocal(size_t Index, llvm::StringRef Expected) const;
+  /// Exactly two local text labels of the same spelling at one address.
+  bool repeatedLocal(size_t Index, llvm::StringRef Expected) const;
   /// Exactly the strong host label and its KVM_NVHE_ALIAS spelling.
   bool nvhePair(size_t Index, llvm::StringRef Host) const;
   /// A local jump-table slot and the local type label at the same address.
@@ -402,6 +406,12 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 
 /// ABI candidates shared by real routines and validated CFI jump slots.
 std::optional<AArch64LinuxRoutineABI> cfiCallbackABI(llvm::StringRef Name);
+
+/// Verify the early arm64 literal-based RELA loop against embedded symbols.
+/// PC and Length delimit the entry in file coordinates. Does not patch bytes.
+bool readLegacyBootRelocations(KernelSymbols &Symbols,
+                               llvm::ArrayRef<uint8_t> Bytes, uint64_t PC,
+                               uint64_t Length);
 
 /// Locate the embedded kallsyms layout in a linked arm64 boot Image.
 /// Returned addresses use the Image load base, including for an EFI stub.

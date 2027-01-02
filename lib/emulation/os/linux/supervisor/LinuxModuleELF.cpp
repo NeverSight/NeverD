@@ -406,10 +406,11 @@ template <typename Format> struct Linker {
       for (const auto &[Name, Address] : Gates) {
         auto *P = Region.Bytes.data() + (Address - Next);
         // Relocations and function pointers always name the first byte.
-        // IRQ-saving locks run their guest prologue before the service.
-        if (Provider &&
-            (isRWSpin(Name) ? Provider->QRWLocks : Provider->QSpinlocks))
-          if (auto Code = emitSpinGate(Image.Arch, Name, P)) {
+        // Read or change the guest IRQ mask before the service boundary.
+        if (isDevicePacketFreeAny(Name) ||
+            (Provider &&
+             (isRWSpin(Name) ? Provider->QRWLocks : Provider->QSpinlocks)))
+          if (auto Code = emitIRQGate(Image.Arch, Name, P)) {
             Layout->Imports.emplace(Address, KernelGate{Name, *Code});
             continue;
           }

@@ -1116,6 +1116,26 @@ std::string renderARMIntrinsicCall(Intrinsic Id,
                .str() +
            aarch64PAuthTargetUseC(Name) + Name + "; })";
   }
+  if (const auto *Service = gba::externalService(Id)) {
+    if (ResultBytes || Ops.size() != Service->Arguments ||
+        OperandBytes.size() != Ops.size())
+      throw std::invalid_argument("invalid GBA BIOS input count");
+    std::string Types = Ops.empty() ? "void" : "";
+    std::string Values;
+    for (size_t K = 0; K < Ops.size(); ++K) {
+      if (OperandBytes[K] != sizeof(uint32_t))
+        throw std::invalid_argument("invalid GBA BIOS register width");
+      if (K) {
+        Types += ", ";
+        Values += ", ";
+      }
+      Types += "uint32_t";
+      Values += "(uint32_t)(" + Ops[K] + ")";
+    }
+    const std::string Name = Service->Name;
+    return "__extension__ ({ extern void " + Name + "(" + Types + "); " + Name +
+           "(" + Values + "); })";
+  }
   switch (Id) {
   case I::A64_Rbit: {
     if (Ops.size() != 1)

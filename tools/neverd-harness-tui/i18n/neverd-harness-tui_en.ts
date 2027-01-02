@@ -682,6 +682,10 @@ F10      Quit
       <translation>Ctrl-U Clear</translation>
     </message>
     <message>
+      <source>Draft kept. Not sent.</source>
+      <translation>Draft kept. Not sent.</translation>
+    </message>
+    <message>
       <source>Draft kept. Save your settings, then send when ready.</source>
       <translation>Draft kept. Save your settings, then send when ready.</translation>
     </message>
@@ -760,6 +764,10 @@ F10      Quit
     <message>
       <source>ID or F3</source>
       <translation>ID or F3</translation>
+    </message>
+    <message>
+      <source>F5 removes key</source>
+      <translation>F5 removes key</translation>
     </message>
     <message>
       <source>Blank keeps key</source>

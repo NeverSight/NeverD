@@ -354,6 +354,31 @@ TEST(MedProbingLoads, ASecondLookAsksNothingNew) {
   }
 }
 
+TEST(MedProbingLoads, APriorWiderAccessCoversABoundedIndex) {
+  for (uint64_t Bound : {3, 15}) {
+    Body B;
+    B.store(First, number(0));
+    const MedVar Index =
+        B.add(NdOp::INT_AND, B.value(), {Second, number(Bound)});
+    const MedVar Address = B.plus(First, Index);
+    const uint64_t Load = B.Address - Entry;
+    B.load(Address, 1);
+    EXPECT_EQ(kept(B), Bound == 3 ? Places{} : Places{Load});
+  }
+}
+
+TEST(MedProbingLoads, ATruncatedIndexBaseDoesNotProveCoverage) {
+  Body B;
+  B.store(First, number(0));
+  const MedVar Low = B.add(NdOp::SUBBYTES, B.value(4), {First, number(0)});
+  const MedVar Index =
+      B.add(NdOp::INT_ADD, B.value(4), {Low, MedVar::makeConst(4, 4)});
+  const MedVar Wide = B.add(NdOp::INT_ZEXT, B.value(), {Index});
+  const uint64_t Load = B.Address - Entry;
+  B.load(Wide, 1);
+  EXPECT_EQ(kept(B), Places{Load});
+}
+
 TEST(MedProbingLoads, TheFirstLookCountsOnTheOneWayThere) {
   enum class Way { One, Another, AnException };
   for (Way Other : {Way::One, Way::Another, Way::AnException}) {

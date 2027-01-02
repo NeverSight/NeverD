@@ -103,3 +103,10 @@ ArmGBADiv, ArmGBADivArm,
 ArmGBASqrt, ArmGBAUnspecified,
 // Non-returning platform transfers. Neither takes a register argument.
 ArmGBASoftReset, ArmGBAHardReset,
+// Returning BIOS services implemented by the target environment.
+ArmGBARegisterRamReset,
+ArmGBAHalt,
+ArmGBAStop,
+ArmGBAIntrWait,
+ArmGBAVBlankIntrWait,
+ArmGBACustomHalt,

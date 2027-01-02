@@ -77,6 +77,91 @@ inline std::string unrealExportPE() {
   return Bytes;
 }
 
+inline std::string unrealELF() {
+  std::string Bytes(1024, '\0');
+  Bytes.replace(0, 7, "\177ELF\2\1\1", 7);
+  nativePut(Bytes, 16, 1, 2);  // ET_REL
+  nativePut(Bytes, 18, 62, 2); // x86-64
+  nativePut(Bytes, 20, 1, 4);
+  nativePut(Bytes, 40, 0x200, 8);
+  nativePut(Bytes, 52, 64, 2);
+  nativePut(Bytes, 58, 64, 2);
+  nativePut(Bytes, 60, 5, 2);
+  nativePut(Bytes, 62, 4, 2);
+  Bytes[0x100] = '\xc3';
+
+  const std::string Symbol =
+      "_ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
+      "RNS1_8TVector2IdEEb";
+  const std::string Strings = std::string("\0", 1) + Symbol + '\0';
+  Bytes.replace(0x340, Strings.size(), Strings);
+  nativePut(Bytes, 0x120, 1, 4);
+  Bytes[0x124] = '\x12'; // global function
+  nativePut(Bytes, 0x126, 1, 2);
+  nativePut(Bytes, 0x130, 1, 8);
+
+  const std::string Names("\0.text\0.symtab\0.strtab\0.shstrtab\0", 33);
+  Bytes.replace(0x3a0, Names.size(), Names);
+  const auto Section = [&](uint64_t At, uint32_t Name, uint32_t Type,
+                           uint64_t Flags, uint64_t Offset, uint64_t Size,
+                           uint32_t Link = 0, uint32_t Info = 0,
+                           uint64_t Alignment = 1, uint64_t EntrySize = 0) {
+    nativePut(Bytes, At, Name, 4);
+    nativePut(Bytes, At + 4, Type, 4);
+    nativePut(Bytes, At + 8, Flags, 8);
+    nativePut(Bytes, At + 24, Offset, 8);
+    nativePut(Bytes, At + 32, Size, 8);
+    nativePut(Bytes, At + 40, Link, 4);
+    nativePut(Bytes, At + 44, Info, 4);
+    nativePut(Bytes, At + 48, Alignment, 8);
+    nativePut(Bytes, At + 56, EntrySize, 8);
+  };
+  Section(0x240, 1, 1, 0x6, 0x100, 1);
+  Section(0x280, 7, 2, 0, 0x108, 48, 3, 1, 8, 24);
+  Section(0x2c0, 15, 3, 0, 0x340, Strings.size());
+  Section(0x300, 23, 3, 0, 0x3a0, Names.size());
+  return Bytes;
+}
+
+inline std::string unrealMachO() {
+  std::string Bytes(1024, '\0');
+  nativePut(Bytes, 0, 0xfeedfacf, 4);
+  nativePut(Bytes, 4, 0x01000007, 4);
+  nativePut(Bytes, 8, 3, 4);
+  nativePut(Bytes, 12, 1, 4); // MH_OBJECT
+  nativePut(Bytes, 16, 2, 4);
+  nativePut(Bytes, 20, 176, 4);
+
+  nativePut(Bytes, 32, 0x19, 4); // LC_SEGMENT_64
+  nativePut(Bytes, 36, 152, 4);
+  Bytes.replace(40, 6, "__TEXT");
+  nativePut(Bytes, 72, 0x300, 8);
+  nativePut(Bytes, 80, 1, 8);
+  nativePut(Bytes, 96, 1, 4);
+  Bytes.replace(104, 6, "__text");
+  Bytes.replace(120, 6, "__TEXT");
+  nativePut(Bytes, 144, 1, 8);
+  nativePut(Bytes, 152, 0x300, 4);
+  nativePut(Bytes, 168, 0x80000400, 4);
+
+  const std::string Symbol =
+      "__ZNK17APlayerController28ProjectWorldLocationToScreenEN2UE4Math7TVectorIdEE"
+      "RNS1_8TVector2IdEEb";
+  const std::string Strings = std::string("\0", 1) + Symbol + '\0';
+  nativePut(Bytes, 184, 2, 4); // LC_SYMTAB
+  nativePut(Bytes, 188, 24, 4);
+  nativePut(Bytes, 192, 208, 4);
+  nativePut(Bytes, 196, 1, 4);
+  nativePut(Bytes, 200, 224, 4);
+  nativePut(Bytes, 204, Strings.size(), 4);
+  nativePut(Bytes, 208, 1, 4);
+  Bytes[212] = '\x0f'; // external, defined in a section
+  Bytes[213] = 1;
+  Bytes.replace(224, Strings.size(), Strings);
+  Bytes[0x300] = '\xc3';
+  return Bytes;
+}
+
 inline std::string elfUserNote() {
   std::string Bytes(0x200, '\0');
   Bytes.replace(0, 7, "\177ELF\2\1\1", 7);

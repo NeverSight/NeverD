@@ -96,6 +96,11 @@ def exercise(tui, cli, root, server):
         view.write(b"\x15code editor Ctrl + S")
         saved = view.expect("code editor Ctrl + S▎", "Ctrl-S / F5", "Save")
         assert "Ctrl-T" not in saved and "Ctrl-P" not in saved, saved
+        view.resize(28, 12)
+        narrow = view.expect("Keyboard", "…", "Ctrl + S▎")
+        assert "…" in narrow.splitlines()[0] and "Ctrl + S▎" in narrow.splitlines()[0]
+        view.resize(125)
+        view.expect("code editor Ctrl + S▎", "Ctrl-S / F5", "Save")
         view.write(b"\x15workspace f1")
         help_key = view.expect("workspace f1▎", "Keyboard shortcuts")
         assert "F10" not in help_key, help_key
